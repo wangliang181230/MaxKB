@@ -246,7 +246,7 @@ function getModelFn() {
   loadSharedApi({ type: 'model', systemType: props.apiType })
     .getSelectModelList(obj)
     .then((res: any) => {
-      const models = res.data.filter((item: Model) => ['LLM', 'IMAGE'].includes(item.model_type))
+      const models = res.data.filter((item: Model) => ['LLM', 'IMAGE', "MULTI"].includes(item.model_type))
       modelOptions.value = groupBy(models, 'provider')
       loading.value = false
     })

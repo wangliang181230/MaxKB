@@ -2,6 +2,7 @@ import { modelType } from '@/enums/model'
 import { t } from '@/locales'
 import type { FormField } from '@/components/dynamics-form/type'
 export const modelTypeList = [
+  { text: t(modelType['MULTI']), value: 'MULTI' },
   { text: t(modelType['LLM']), value: 'LLM' },
   { text: t(modelType['EMBEDDING']), value: 'EMBEDDING' },
   { text: t(modelType['RERANKER']), value: 'RERANKER' },

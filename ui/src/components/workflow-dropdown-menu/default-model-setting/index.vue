@@ -74,6 +74,7 @@ const apiType = computed(() => {
 })
 
 const defaulTypeLabels: Record<string, string> = {
+  MULTI: t('workflow.setting.modelType.MULTI'),
   LLM: t('workflow.setting.modelType.LLM'),
   TTS: t('workflow.setting.modelType.TTS'),
   STT: t('workflow.setting.modelType.STT'),
@@ -83,13 +84,14 @@ const defaulTypeLabels: Record<string, string> = {
   ITV: t('workflow.setting.modelType.ITV'),
   RERANKER: t('workflow.setting.modelType.RERANKER'),
 }
-const defaultModelTypes = ['LLM', 'TTS', 'STT', 'IMAGE', 'TTI', 'TTV', 'ITV', 'RERANKER'].map(
+const defaultModelTypes = ['MULTI', 'LLM', 'TTS', 'STT', 'IMAGE', 'TTI', 'TTV', 'ITV', 'RERANKER'].map(
   (type) => ({
     type,
     label: defaulTypeLabels[type] || type,
   }),
 )
 const EMPTY_SETTING = {
+  MULTI: {},
   LLM: {},
   TTS: {},
   STT: {},
