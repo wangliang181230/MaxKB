@@ -23,7 +23,7 @@ from ops import celery_app
 def get_llm_model(model_id, model_params_setting=None):
     model = QuerySet(Model).filter(id=model_id).first()
     llm_model = ModelManage.get_model(model_id, lambda _id: get_model(model, **(model_params_setting or {})))
-    if model.model_type == 'IMAGE':
+    if model.model_type in ('IMAGE', 'MULTI'):
         profile = {**(llm_model.profile or {}), 'image_inputs': True}
         return llm_model.model_copy(update={'profile': profile})
     return llm_model

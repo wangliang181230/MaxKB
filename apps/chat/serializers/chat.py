@@ -341,7 +341,7 @@ class PromptGenerateSerializer(serializers.Serializer):
         q = prompt.replace("{userInput}", message)
 
         messages[-1]['content'] = q
-        SUPPORTED_MODEL_TYPES = ["LLM", "IMAGE"]
+        SUPPORTED_MODEL_TYPES = ["LLM", "IMAGE", "MULTI"]
         model = get_model_by_id(model_id, workspace_id)
         if model.model_type not in SUPPORTED_MODEL_TYPES:
             raise Exception(_("Model does not exist or is not an LLM model"))
