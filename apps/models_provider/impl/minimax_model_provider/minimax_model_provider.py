@@ -113,4 +113,10 @@ class MiniMaxModelProvider(IModelProvider):
                     PROJECT_DIR, "apps", "models_provider", "impl", "minimax_model_provider", "icon", "minimax_icon_svg"
                 )
             ),
+            site_map={
+                'official_website': 'https://www.minimaxi.com/',
+                'model_plaza': 'https://platform.minimax.cn/docs/pricing/overview',
+                'api_document': 'https://platform.minimax.cn/docs/api-reference/text-openai-api',
+                'api_key': 'https://platform.minimax.cn/console/keys',
+            },
         )

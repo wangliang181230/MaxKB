@@ -151,7 +151,18 @@ class SiliconCloudModelProvider(IModelProvider):
         return model_info_manage
 
     def get_model_provide_info(self):
-        return ModelProvideInfo(provider='model_siliconCloud_provider', name='SILICONFLOW', icon=get_file_content(
-            os.path.join(PROJECT_DIR, "apps", 'models_provider', 'impl', 'siliconCloud_model_provider',
-                         'icon',
-                         'siliconCloud_icon_svg')))
+        return ModelProvideInfo(
+            provider='model_siliconCloud_provider',
+            name='硅基流动',
+            icon=get_file_content(
+                os.path.join(
+                    PROJECT_DIR, "apps", 'models_provider', 'impl', 'siliconCloud_model_provider', 'icon', 'siliconCloud_icon_svg'
+                )
+            ),
+            site_map={
+                'official_website': 'https://siliconflow.cn/',
+                'model_plaza': 'https://cloud.siliconflow.cn/me/models',
+                'api_document': 'https://docs.siliconflow.cn/docs/api/chat-completions-post',
+                'api_key': 'https://cloud.siliconflow.cn/me/account/ak',
+            },
+        )

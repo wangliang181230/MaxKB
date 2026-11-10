@@ -97,6 +97,8 @@
                 <div class="flex align-center" style="display: inline-flex">
                   <div class="mr-4">
                     <span>{{ $t('views.model.modelForm.base_model.label') }} </span>
+                    <!-- 供应商有模型广场页面时，紧跟基础模型标题展示跳转链接 -->
+                    <ProviderSiteLink :siteMap="provider_site_map" site="model_plaza" />
                     <span class="color-danger ml-4">{{
                       $t('views.model.modelForm.base_model.tooltip')
                     }}</span>
@@ -130,6 +132,20 @@
                 </el-option>
               </el-select>
             </el-form-item>
+          </template>
+          <template #afterLabel="{ formfield }">
+            <!-- 供应商有 API 文档页面时，在 API URL 标题后展示跳转链接 -->
+            <ProviderSiteLink
+              v-if="formfield.field === apiUrlField"
+              :siteMap="provider_site_map"
+              site="api_document"
+            />
+            <!-- 供应商有 API Key 页面时，在 API Key 标题后展示跳转链接 -->
+            <ProviderSiteLink
+              v-if="formfield.field === apiKeyField"
+              :siteMap="provider_site_map"
+              site="api_key"
+            />
           </template>
         </DynamicsForm>
       </el-tab-pane>
@@ -239,6 +255,8 @@ import type { Dict, KeyValue } from '@/api/type/common'
 import ProviderApi from '@/api/model/provider'
 import type { FormField } from '@/components/dynamics-form/type'
 import DynamicsForm from '@/components/dynamics-form/index.vue'
+import ProviderSiteLink from '@/views/model/component/ProviderSiteLink.vue'
+import { getApiKeyField, getApiUrlField } from '@/views/model/component/data'
 import AddParamDrawer from '@/views/model/component/AddParamDrawer.vue'
 import { input_type_list } from '@/components/dynamics-form/constructor/data'
 import type { FormRules } from 'element-plus'
@@ -272,6 +290,13 @@ const model_form_field = ref<Array<FormField>>([])
 const dialogVisible = ref<boolean>(false)
 const activeName = ref('base-info')
 const AddParamRef = ref()
+
+// 供应商相关页面（官网 / 模型广场 / API 文档 / API Key）
+const provider_site_map = computed(() => providerValue.value?.site_map || {})
+// 凭证表单中 API URL 输入框对应的 field，用于在其标题后追加跳转链接
+const apiUrlField = computed(() => getApiUrlField(model_form_field.value))
+// 凭证表单中 API Key 输入框对应的 field，用于在其标题后追加跳转链接
+const apiKeyField = computed(() => getApiKeyField(model_form_field.value))
 
 const base_form_data_rule = ref<FormRules>({
   name: {

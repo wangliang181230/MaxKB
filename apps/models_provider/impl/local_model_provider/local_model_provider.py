@@ -37,6 +37,12 @@ class LocalModelProvider(IModelProvider):
         return model_info_manage
 
     def get_model_provide_info(self):
-        return ModelProvideInfo(provider='model_local_provider', name=_('local model'), icon=get_file_content(
-            os.path.join(PROJECT_DIR, "apps", 'models_provider', 'impl', 'local_model_provider', 'icon',
-                         'local_icon_svg')))
+        return ModelProvideInfo(
+            provider='model_local_provider',
+            name=_('local model'),
+            icon=get_file_content(
+                os.path.join(
+                    PROJECT_DIR, "apps", 'models_provider', 'impl', 'local_model_provider', 'icon', 'local_icon_svg'
+                )
+            ),
+        )

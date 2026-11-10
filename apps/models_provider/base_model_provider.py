@@ -260,12 +260,15 @@ class ModelInfoManage:
 
 
 class ModelProvideInfo:
-    def __init__(self, provider: str, name: str, icon: str):
+    def __init__(self, provider: str, name: str, icon: str, site_map: Dict[str, str] = None):
         self.provider = provider
 
         self.name = name
 
         self.icon = icon
+
+        # 供应商相关页面：{页面标识(official_website/model_plaza/api_document/api_key): 页面地址}
+        self.site_map = site_map or {}
 
     def to_dict(self):
         return reduce(lambda x, y: {**x, **y},

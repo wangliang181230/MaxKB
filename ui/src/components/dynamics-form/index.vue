@@ -8,6 +8,9 @@
         :trigger="trigger" :view="view" :initDefaultData="initDefaultData" :defaultItemWidth="defaultItemWidth"
         :other-params="otherParams" :form-value="formValue" :formfield-list="formFieldList"
         :parent_field="parent_field">
+        <template #afterLabel>
+          <slot name="afterLabel" :formfield="item"></slot>
+        </template>
       </FormItem>
     </template>
   </el-form>
