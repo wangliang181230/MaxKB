@@ -200,5 +200,8 @@ class BedrockModelProvider(IModelProvider):
         return ModelProvideInfo(
             provider='model_aws_bedrock_provider',
             name='Amazon Bedrock',
-            icon=icon_data
+            icon=icon_data,
+            site_map={
+                'official_website': 'https://aws.amazon.com/bedrock/',
+            },
         )

@@ -3,6 +3,10 @@ export default {
   provider: 'Provider',
   providerPlaceholder: 'Select Provider',
   addModel: 'Add Model',
+  siteOfficialWebsite: 'Official Website',
+  siteModelPlaza: 'Model Plaza',
+  siteApiDocument: 'API Docs',
+  siteApiKey: 'API Key',
 
   delete: {
     confirmTitle: 'Delete Model：',

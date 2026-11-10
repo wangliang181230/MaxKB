@@ -54,4 +54,10 @@ class DeepSeekModelProvider(IModelProvider):
                     "deepseek_icon_svg",
                 )
             ),
+            site_map={
+                'official_website': 'https://www.deepseek.com/',
+                'model_plaza': 'https://api-docs.deepseek.com/zh-cn/quick_start/pricing/',
+                'api_document': 'https://api-docs.deepseek.com/zh-cn/',
+                'api_key': 'https://platform.deepseek.com/api_keys',
+            },
         )

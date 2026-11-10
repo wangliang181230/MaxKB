@@ -98,6 +98,15 @@ class DockerModelProvider(IModelProvider):
         return model_info_manage
 
     def get_model_provide_info(self):
-        return ModelProvideInfo(provider='model_docker_ai_provider', name='Docker AI', icon=get_file_content(
-            os.path.join(PROJECT_DIR, "apps", 'models_provider', 'impl', 'docker_ai_model_provider', 'icon',
-                         'docker_ai_icon_svg')))
+        return ModelProvideInfo(
+            provider='model_docker_ai_provider',
+            name='Docker AI',
+            icon=get_file_content(
+                os.path.join(
+                    PROJECT_DIR, "apps", 'models_provider', 'impl', 'docker_ai_model_provider', 'icon', 'docker_ai_icon_svg'
+                )
+            ),
+            site_map={
+                'official_website': 'https://www.docker.com/solutions/docker-ai/',
+            },
+        )

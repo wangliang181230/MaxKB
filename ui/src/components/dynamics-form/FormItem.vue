@@ -17,6 +17,8 @@
         :form-value="formValue"
         v-bind="label_attrs"
       ></component>
+      <!-- 允许调用方在标题后面追加内容（如供应商 API Key 页面跳转链接） -->
+      <slot name="afterLabel"></slot>
     </template>
     <component
       ref="componentFormRef"

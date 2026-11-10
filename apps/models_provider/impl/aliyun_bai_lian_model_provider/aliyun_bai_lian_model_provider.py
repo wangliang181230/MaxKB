@@ -249,4 +249,10 @@ class AliyunBaiLianModelProvider(IModelProvider):
                     "aliyun_bai_lian_icon_svg",
                 )
             ),
+            site_map={
+                'official_website': 'https://www.qianwenai.com',
+                'model_plaza': 'https://www.qianwenai.com/models',
+                'api_document': 'https://platform.qianwenai.com/docs/api-reference/chat',
+                'api_key': 'https://platform.qianwenai.com/home/api-keys',
+            },
         )

@@ -37,6 +37,18 @@ class KimiModelProvider(IModelProvider):
         return 3
 
     def get_model_provide_info(self):
-        return ModelProvideInfo(provider='model_kimi_provider', name='Kimi', icon=get_file_content(
-            os.path.join(PROJECT_DIR, "apps", 'models_provider', 'impl', 'kimi_model_provider', 'icon',
-                         'kimi_icon_svg')))
+        return ModelProvideInfo(
+            provider='model_kimi_provider',
+            name='Kimi',
+            icon=get_file_content(
+                os.path.join(
+                    PROJECT_DIR, "apps", 'models_provider', 'impl', 'kimi_model_provider', 'icon', 'kimi_icon_svg'
+                )
+            ),
+            site_map={
+                'official_website': 'https://www.kimi.com/',
+                'model_plaza': 'https://platform.kimi.com/docs/models',
+                'api_document': 'https://platform.kimi.com/docs/api/overview',
+                'api_key': 'https://platform.kimi.com/console/api-keys',
+            },
+        )
