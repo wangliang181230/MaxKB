@@ -152,5 +152,9 @@ class GeminiModelProvider(IModelProvider):
                     PROJECT_DIR, "apps", "models_provider", "impl", "gemini_model_provider", "icon", "gemini_icon_svg"
                 )
             ),
-            url="https://ai.google.dev/gemini-api/docs/models",
+            site_map={
+                'official_website': 'https://ai.google.dev/',
+                'model_plaza': 'https://ai.google.dev/gemini-api/docs/models',
+                'api_key': 'https://aistudio.google.com/apikey',
+            },
         )

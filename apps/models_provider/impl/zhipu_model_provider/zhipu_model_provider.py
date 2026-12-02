@@ -72,6 +72,18 @@ class ZhiPuModelProvider(IModelProvider):
         return model_info_manage
 
     def get_model_provide_info(self):
-        return ModelProvideInfo(provider='model_zhipu_provider', name=_('zhipu AI'), icon=get_file_content(
-            os.path.join(PROJECT_DIR, "apps", 'models_provider', 'impl', 'zhipu_model_provider', 'icon',
-                         'zhipuai_icon_svg')), url='https://open.bigmodel.cn/console/modelcenter/square')
+        return ModelProvideInfo(
+            provider='model_zhipu_provider',
+            name=_('zhipu AI'),
+            icon=get_file_content(
+                os.path.join(
+                    PROJECT_DIR, "apps", 'models_provider', 'impl', 'zhipu_model_provider', 'icon', 'zhipuai_icon_svg'
+                )
+            ),
+            site_map={
+                'official_website': 'https://bigmodel.cn/',
+                'model_plaza': 'https://open.bigmodel.cn/console/modelcenter/square',
+                'api_document': 'https://docs.bigmodel.cn/cn/api/introduction',
+                'api_key': 'https://open.bigmodel.cn/apikey/platform',
+            },
+        )

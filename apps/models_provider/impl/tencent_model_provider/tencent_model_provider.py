@@ -204,5 +204,14 @@ class TencentModelProvider(IModelProvider):
     def get_model_provide_info(self):
         icon_path = _get_tencent_icon_path()
         icon_data = get_file_content(icon_path)
-        return ModelProvideInfo(provider="model_tencent_provider", name=_("Tencent Cloud"), icon=icon_data,
-                                url="https://console.cloud.tencent.com/tokenhub/models?tab=all")
+        return ModelProvideInfo(
+            provider="model_tencent_provider",
+            name=_("Tencent Cloud"),
+            icon=icon_data,
+            site_map={
+                'official_website': 'https://console.cloud.tencent.com/tokenhub/overview',
+                'model_plaza': 'https://console.cloud.tencent.com/tokenhub/models?tab=all',
+                'api_document': 'https://cloud.tencent.com/document/product/1823/130078',
+                'api_key': 'https://console.cloud.tencent.com/tokenhub/apikey',
+            },
+        )

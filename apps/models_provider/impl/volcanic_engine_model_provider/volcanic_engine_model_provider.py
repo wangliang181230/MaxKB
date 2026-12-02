@@ -146,10 +146,18 @@ class VolcanicEngineModelProvider(IModelProvider):
         return model_info_manage
 
     def get_model_provide_info(self):
-        return ModelProvideInfo(provider='model_volcanic_engine_provider', name=_('volcano engine'),
-                                icon=get_file_content(
-                                    os.path.join(PROJECT_DIR, "apps", 'models_provider', 'impl',
-                                                 'volcanic_engine_model_provider',
-                                                 'icon',
-                                                 'volcanic_engine_icon_svg')),
-                                url='https://console.volcengine.com/ark/region:cn-beijing/model?view=CARD_VIEW')
+        return ModelProvideInfo(
+            provider='model_volcanic_engine_provider',
+            name=_('volcano engine'),
+            icon=get_file_content(
+                os.path.join(
+                    PROJECT_DIR, "apps", 'models_provider', 'impl', 'volcanic_engine_model_provider', 'icon', 'volcanic_engine_icon_svg'
+                )
+            ),
+            site_map={
+                'official_website': 'https://www.volcengine.com/',
+                'model_plaza': 'https://console.volcengine.com/ark/region:cn-beijing/model?view=CARD_VIEW',
+                'api_document': 'https://docs.volcengine.com/docs/ark/chat-api',
+                'api_key': 'https://console.volcengine.com/ark/region:cn-beijing/apiKey',
+            },
+        )

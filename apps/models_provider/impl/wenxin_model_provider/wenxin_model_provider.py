@@ -71,9 +71,18 @@ class WenxinModelProvider(IModelProvider):
         return model_info_manage
 
     def get_model_provide_info(self):
-        return ModelProvideInfo(provider='model_wenxin_provider', name=_('Thousand sails large model'),
-                                icon=get_file_content(
-                                    os.path.join(PROJECT_DIR, "apps", 'models_provider', 'impl',
-                                                 'wenxin_model_provider', 'icon',
-                                                 'azure_icon_svg')),
-                                url='https://console.bce.baidu.com/qianfan/modelcenter/model/buildIn/list')
+        return ModelProvideInfo(
+            provider='model_wenxin_provider',
+            name=_('Thousand sails large model'),
+            icon=get_file_content(
+                os.path.join(
+                    PROJECT_DIR, "apps", 'models_provider', 'impl', 'wenxin_model_provider', 'icon', 'azure_icon_svg'
+                )
+            ),
+            site_map={
+                'official_website': 'https://cloud.baidu.com/',
+                'model_plaza': 'https://console.bce.baidu.com/qianfan/modelcenter/model/buildIn/list',
+                'api_document': 'https://cloud.baidu.com/doc/qianfan-api/s/wmwbl48n4',
+                'api_key': 'https://console.bce.baidu.com/qianfan/ais/console/apiKey',
+            },
+        )

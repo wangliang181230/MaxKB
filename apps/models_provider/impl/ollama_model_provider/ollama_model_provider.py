@@ -256,9 +256,20 @@ class OllamaModelProvider(IModelProvider):
         return model_info_manage
 
     def get_model_provide_info(self):
-        return ModelProvideInfo(provider='model_ollama_provider', name='Ollama', icon=get_file_content(
-            os.path.join(PROJECT_DIR, "apps", 'models_provider', 'impl', 'ollama_model_provider', 'icon',
-                         'ollama_icon_svg')), url='https://ollama.com/library')
+        return ModelProvideInfo(
+            provider='model_ollama_provider',
+            name='Ollama',
+            icon=get_file_content(
+                os.path.join(
+                    PROJECT_DIR, "apps", 'models_provider', 'impl', 'ollama_model_provider', 'icon', 'ollama_icon_svg'
+                )
+            ),
+            site_map={
+                'official_website': 'https://ollama.com/',
+                'model_plaza': 'https://ollama.com/library',
+                'api_document': 'https://docs.ollama.com/api/chat',
+            },
+        )
 
     @staticmethod
     def get_base_model_list(api_base):

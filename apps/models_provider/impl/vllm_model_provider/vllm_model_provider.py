@@ -88,9 +88,21 @@ class VllmModelProvider(IModelProvider):
         return model_info_manage
 
     def get_model_provide_info(self):
-        return ModelProvideInfo(provider='model_vllm_provider', name='vLLM', icon=get_file_content(
-            os.path.join(PROJECT_DIR, "apps", 'models_provider', 'impl', 'vllm_model_provider', 'icon',
-                         'vllm_icon_svg')), url='https://docs.vllm.ai/')
+        return ModelProvideInfo(
+            provider='model_vllm_provider',
+            name='vLLM',
+            icon=get_file_content(
+                os.path.join(
+                    PROJECT_DIR, "apps", 'models_provider', 'impl', 'vllm_model_provider', 'icon', 'vllm_icon_svg'
+                )
+            ),
+            site_map={
+                'official_website': 'https://docs.vllm.ai/',
+                'model_plaza': 'https://docs.vllm.ai/en/latest/models/supported_models/',
+                'api_document': 'https://docs.vllm.ai/en/latest/serving/online_serving/openai_compatible_server/',
+                'api_key': 'https://docs.vllm.ai/en/latest/cli/complete/?h=api-key',
+            },
+        )
 
     @staticmethod
     def get_base_model_list(api_base, api_key):

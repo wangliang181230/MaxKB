@@ -14,23 +14,19 @@
       <template #header>
         <div class="flex align-center">
           <h4>{{ active_provider?.name }}</h4>
-          <el-tooltip
-            v-if="active_provider?.url"
-            effect="dark"
-            :content="$t('views.model.visitOfficialSite')"
-            placement="top"
+          <el-link
+            v-for="[name, url] in provider_site_list"
+            :key="name"
+            :href="url"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="ml-12"
+            type="primary"
+            underline="never"
           >
-            <el-link
-              :href="active_provider.url"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="ml-8"
-              type="primary"
-              underline="never"
-            >
-              <el-icon><TopRight /></el-icon>
-            </el-link>
-          </el-tooltip>
+            <el-icon class="mr-4"><TopRight /></el-icon>
+            <span>{{ getSiteLabel(name) }}</span>
+          </el-link>
         </div>
       </template>
       <template #search>
@@ -140,13 +136,19 @@ import type {Provider, Model} from '@/api/type/model'
 import ModelCard from '@/views/model/component/ModelCard.vue'
 import ProviderComponent from '@/views/model/component/Provider.vue'
 import {splitArray} from '@/utils/array'
-import {modelTypeList, allObj} from '@/views/model/component/data'
+import {modelTypeList, allObj, siteLabelKeyMap} from '@/views/model/component/data'
 import CreateModelDialog from '@/views/model/component/CreateModelDialog.vue'
 import SelectProviderDialog from '@/views/model/component/SelectProviderDialog.vue'
 import {loadSharedApi} from '@/utils/dynamics-api/shared-api'
 import useStore from '@/stores'
 import {useRoute} from 'vue-router'
+import {useI18n} from 'vue-i18n'
 import permissionMap from '@/permission'
+
+const {t} = useI18n()
+const getSiteLabel = (name: string) => {
+  return siteLabelKeyMap[name] ? t(siteLabelKeyMap[name]) : name
+}
 
 const route = useRoute()
 const {model, user} = useStore()
@@ -170,6 +172,10 @@ const commonList2 = ref()
 const loading = ref<boolean>(false)
 
 const active_provider = ref<Provider>()
+// 当前供应商的页面列表（官网 / 模型广场 / API 文档 / API Key），后端为 {页面标识: 地址}
+const provider_site_list = computed<Array<[string, string]>>(() =>
+  Object.entries(active_provider.value?.site_map || {}),
+)
 const search_type = ref('name')
 const model_search_form = ref<{
   name: string

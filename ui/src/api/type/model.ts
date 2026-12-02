@@ -19,9 +19,9 @@ interface Provider {
    */
   icon: string
   /**
-   * 供应商官网或模型广场页面地址
+   * 供应商相关页面（页面标识 -> 地址）：official_website / model_plaza / api_document / api_key
    */
-  url?: string
+  site_map?: Record<string, string>
   /**
    * 该供应商下的模型数量
    */
