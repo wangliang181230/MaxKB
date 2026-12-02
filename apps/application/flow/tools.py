@@ -356,24 +356,25 @@ def generate_tool_message_complete(icon, name, input_content, output_content, ru
 
 
 def _parse_tool_result(content):
-    """Return the tool id, record data and display data without changing the message."""
+    """Return (tool_id, tool_record_id, record data, display data) without changing the message."""
     if isinstance(content, list):
         parts = [_parse_tool_result(part) for part in content]
         if len(parts) == 1:
             return parts[0]
         tool_id = next((part[0] for part in parts if part[0]), None)
-        return tool_id, [part[1] for part in parts], [part[2] for part in parts]
+        tool_record_id = next((part[1] for part in parts if part[1]), None)
+        return tool_id, tool_record_id, [part[2] for part in parts], [part[3] for part in parts]
 
     if isinstance(content, str):
         try:
             content = json.loads(content)
         except (TypeError, ValueError):
-            return None, content, content
+            return None, None, content, content
     else:
         content = deepcopy(content)
 
     if not isinstance(content, dict):
-        return None, content, content
+        return None, None, content, content
 
     tool_id = content.pop("tool_id", None)
     tool_record_id = content.pop("tool_record_id", None)
@@ -385,7 +386,8 @@ def _parse_tool_result(content):
             output = text
         if isinstance(output, dict):
             tool_id = output.pop("tool_id", None) or tool_id
-        return tool_id, content, output
+            tool_record_id = output.pop("tool_record_id", None) or tool_record_id
+        return tool_id, tool_record_id, content, output
     return tool_id, tool_record_id, content, content
 
 
