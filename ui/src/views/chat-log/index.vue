@@ -43,6 +43,11 @@
             style="width: 220px"
             class="ml-4"
           />
+          <el-tooltip effect="dark" :content="$t('common.refresh')" placement="top">
+            <el-button class="ml-12" @click="refresh" :loading="loading">
+              <AppIcon iconName="app-refresh"></AppIcon>
+            </el-button>
+          </el-tooltip>
         </div>
         <div style="display: flex; align-items: center" class="float-right">
           <el-button @click="dialogVisible = true" v-if="permissionPrecise.chat_log_clear(id)">
