@@ -4,7 +4,7 @@
     direction="rtl"
     :before-close="close"
     :destroy-on-close="true"
-    size="800px"
+    size="1000px"
   >
     <template #header>
       <div class="flex align-center" style="margin-left: -8px; position: relative; width: 100%">

@@ -258,6 +258,9 @@ const shareUrl = computed(
 
 function back() {
   if (JSON.stringify(cloneWorkFlow.value) !== JSON.stringify(getGraphData())) {
+    console.debug("JSON.stringify(cloneWorkFlow.value):", JSON.stringify(cloneWorkFlow.value))
+    console.debug("JSON.stringify(getGraphData()):", JSON.stringify(getGraphData()))
+
     MsgConfirm(t('common.tip'), t('workflow.tip.saveMessage'), {
       confirmButtonText: t('workflow.setting.exitSave'),
       cancelButtonText: t('workflow.setting.exit'),
@@ -728,17 +731,18 @@ onBeforeUnmount(() => {
 
 .workflow-debug-container {
   z-index: 2000;
-  position: relative;
   border-radius: 8px;
   border: 1px solid #ffffff;
   background: var(--dialog-bg-gradient-color);
-  box-shadow: 0px 4px 8px 0px rgba(var(--el-text-color-primary-rgb), 0.1);
+  box-shadow: 0 4px 8px 0 rgba(var(--el-text-color-primary-rgb), 0.1);
   position: fixed;
   bottom: 16px;
   right: 16px;
   overflow: hidden;
-  width: 460px;
-  height: 680px;
+  width: 700px;
+  max-width: calc(100vw - 32px);
+  height: 90%;
+  max-height: calc(100vh - 57px);
 
   .workflow-debug-header {
     background: var(--app-header-bg-color);
@@ -754,8 +758,9 @@ onBeforeUnmount(() => {
   }
 
   &.enlarge {
-    width: 50% !important;
+    width: 65% !important;
     height: 100% !important;
+    max-height: 100% !important;
     bottom: 0 !important;
     right: 0 !important;
   }

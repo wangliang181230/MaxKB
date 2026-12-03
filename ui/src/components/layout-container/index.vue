@@ -45,6 +45,10 @@ const props = defineProps({
     type: Number,
     default: 240,
   },
+  defaultLeftWidth: {
+    type: Number,
+    default: 0,
+  },
   maxLeftWidth: {
     type: Number,
     default: 400,
@@ -56,7 +60,7 @@ const props = defineProps({
 })
 
 const isCollapse = ref(false)
-const leftWidth = ref(props.minLeftWidth)
+const leftWidth = ref(props.defaultLeftWidth || props.minLeftWidth)
 const isResizing = ref(false)
 
 const onSplitterMouseDown = (e: MouseEvent) => {
