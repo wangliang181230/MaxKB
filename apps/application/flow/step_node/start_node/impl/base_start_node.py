@@ -14,6 +14,7 @@ from django.db.models import QuerySet
 from django.utils import timezone
 from rest_framework import serializers
 
+from application.flow.common import compress_empty_memory_content
 from application.flow.i_step_node import NodeResult
 from application.flow.step_node.start_node.i_start_node import IStarNode
 from application.models import ApplicationLongTermMemory
@@ -88,7 +89,7 @@ class BaseStartStepNode(IStarNode):
             'audio': self.workflow_manage.audio_list,
             'video': self.workflow_manage.video_list,
             'other': self.workflow_manage.other_list,
-            'memory': long_term_memory.memory if long_term_memory else ''
+            'memory': compress_empty_memory_content(long_term_memory.memory if long_term_memory else '')
         }
         workflow_variable['memory'] =  node_variable['memory']
         self.workflow_manage.chat_context = self.workflow_manage.get_chat_info().get_chat_variable()

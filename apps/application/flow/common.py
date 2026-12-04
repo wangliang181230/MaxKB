@@ -285,6 +285,26 @@ class Workflow:
             raise AppApiException(500, _('There can only be one basic information node'))
 
 
+def compress_empty_memory_content(memory):
+    """
+    长期记忆为空模板（【偏好】【背景】【约定】【目标】四个章节内容均为「暂无」）时，
+    将内容缩减为「暂无」两字，减少注入提示词时的 token 消耗。
+    """
+    if not memory:
+        return memory
+    has_empty_mark = False
+    has_content = False
+    for line in memory.splitlines():
+        text = line.strip()
+        if not text or text.startswith('#'):
+            continue
+        if text == '暂无':
+            has_empty_mark = True
+        else:
+            has_content = True
+    return '暂无' if (has_empty_mark and not has_content) else memory
+
+
 def get_base_node_model(application, model_type):
     """
     解析基本信息节点(base-node)实际使用的模型配置。

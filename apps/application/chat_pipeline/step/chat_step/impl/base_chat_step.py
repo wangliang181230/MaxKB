@@ -16,6 +16,8 @@ import uuid_utils.compat as uuid
 from application.chat_pipeline.I_base_chat_pipeline import ParagraphPipelineModel
 from application.chat_pipeline.pipeline_manage import PipelineManage
 from application.chat_pipeline.step.chat_step.i_chat_step import IChatStep, PostResponseHandler
+from application.flow.common import compress_empty_memory_content
+from application.flow.i_step_node import add_access_num
 from application.flow.tools import Reasoning, get_tools, mcp_response_generator
 from application.long_term_memory import extract_long_term_memory
 from application.models import (

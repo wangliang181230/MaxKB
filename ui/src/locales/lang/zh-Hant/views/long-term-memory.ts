@@ -1,0 +1,15 @@
+export default {
+  title: '長期記憶數據管理',
+  chatUser: '對話用戶',
+  viewChatLog: '查看該用戶的對話日誌',
+  memory: '記憶內容',
+  lastExtractTime: '上次提取記憶時間',
+  updateTime: '更新時間',
+  editTitle: '編輯長期記憶',
+  addTitle: '添加長期記憶',
+  chatUserPlaceholder: '請選擇對話用戶',
+  hasMemory: '（已有記憶）',
+  startTime: '開始日期',
+  endTime: '結束日期',
+  memoryPlaceholder: '請輸入長期記憶內容',
+}
