@@ -11,6 +11,7 @@ import document from './document'
 import paragraph from './paragraph'
 import problem from './problem'
 import chatLog from './chat-log'
+import longTermMemory from './long-term-memory'
 import chatUser from './chat-user'
 import login from './login'
 import operateLog from './operate-log'
@@ -28,6 +29,7 @@ export default {
   paragraph,
   problem,
   chatLog,
+  longTermMemory,
   login,
   operateLog,
   role,

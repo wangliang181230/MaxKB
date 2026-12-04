@@ -242,6 +242,55 @@ const ApplicationDetailRouter = {
       },
       component: () => import('@/views/chat-log/index.vue'),
     },
+    {
+      path: 'long-term-memory',
+      name: 'LongTermMemory',
+      meta: {
+        icon: 'app-knowledge',
+        iconActive: 'app-knowledge-active',
+        title: 'views.longTermMemory.title',
+        active: 'long-term-memory',
+        parentPath: '/application/:from/:id/:type',
+        parentName: 'ApplicationDetail',
+        permission: [
+          () => {
+            const to: any = get_next_route()
+            if (to.params?.from == 'resource-management') { } else {
+              return new ComplexPermission([RoleConst.USER], [PermissionConst.APPLICATION.getApplicationWorkspaceResourcePermission(to ? to.params?.id : '',)], [], 'AND')
+            }
+          },
+          () => {
+            const to: any = get_next_route()
+            if (to.params?.from == 'resource-management') { } else {
+              return RoleConst.WORKSPACE_MANAGE.getWorkspaceRole()
+            }
+          },
+          () => {
+            const to: any = get_next_route()
+            if (to.params?.from == 'resource-management') { } else {
+              return PermissionConst.APPLICATION_CHAT_LOG_READ.getWorkspacePermissionWorkspaceManageRole()
+            }
+          },
+          () => {
+            const to: any = get_next_route()
+            if (to.params?.from == 'resource-management') { } else {
+              return PermissionConst.APPLICATION_CHAT_LOG_READ.getApplicationWorkspaceResourcePermission(
+                to ? to.params?.id : '',
+              )
+            }
+          },
+          () => {
+            const to: any = get_next_route()
+            if (to.path.includes('resource-management')) { return RoleConst.ADMIN }
+          },
+          () => {
+            const to: any = get_next_route()
+            if (to.path.includes('resource-management')) { return PermissionConst.RESOURCE_APPLICATION_CHAT_LOG_READ }
+          },
+        ]
+      },
+      component: () => import('@/views/long-term-memory/index.vue'),
+    },
   ],
 }
 
