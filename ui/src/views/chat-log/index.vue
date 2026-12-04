@@ -680,6 +680,13 @@ const getSourceTypeName = (sourceType: SourceType | undefined) => {
 }
 
 onMounted(() => {
+  // 从长期记忆列表点击对话用户姓名跳转过来：按用户名自动检索，并放宽时间范围
+  const queryUsername = (route.query.username as string) || ''
+  if (queryUsername) {
+    search_type.value = 'username'
+    search_form.value.username = queryUsername
+    history_day.value = 183
+  }
   changeDayHandle(history_day.value)
   getDetail()
 })

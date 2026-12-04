@@ -76,5 +76,10 @@ const systemManage = {
 
   chat_log_read: () =>
     hasPermission([RoleConst.ADMIN, PermissionConst.RESOURCE_APPLICATION_CHAT_LOG_READ], 'OR'),
+  long_term_memory_edit: () =>
+    hasPermission(
+      [RoleConst.ADMIN, PermissionConst.RESOURCE_APPLICATION_CHAT_LOG_ANNOTATION],
+      'OR',
+    ),
 }
 export default systemManage

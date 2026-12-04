@@ -285,6 +285,68 @@ class Workflow:
             raise AppApiException(500, _('There can only be one basic information node'))
 
 
+def compress_empty_memory_content(memory):
+    """
+    缩减长期记忆空模板，减少注入提示词时的 token 消耗。
+    规则：
+    1. 所有章节内容均为「暂无」 → 返回「暂无」两字
+    2. 部分章节内容为「暂无」 → 移除这些空章节（标题+暂无），仅保留有内容的章节
+    3. 无「暂无」章节 → 原样返回
+    """
+    if not memory:
+        return memory
+
+    lines = memory.splitlines()
+    # 按标题行切分章节：[(heading, [content_lines]), ...]
+    sections = []
+    current_heading = None
+    current_content = []
+
+    for line in lines:
+        text = line.strip()
+        if text.startswith('#'):
+            if current_heading is not None:
+                sections.append((current_heading, current_content))
+            current_heading = line
+            current_content = []
+        else:
+            current_content.append(line)
+    if current_heading is not None:
+        sections.append((current_heading, current_content))
+
+    # 没有识别到章节结构，走原来的简单逻辑
+    if not sections:
+        has_empty_mark = any(line.strip() == '暂无' for line in lines)
+        has_content = any(line.strip() and not line.strip().startswith('#') and line.strip() != '暂无' for line in lines)
+        return '暂无' if (has_empty_mark and not has_content) else memory
+
+    # 判断每个章节是否为空（内容行仅为「暂无」或全为空白）
+    kept_sections = []
+    empty_count = 0
+    for heading, content_lines in sections:
+        meaningful = [l for l in content_lines if l.strip()]
+        if any(l.strip() == '暂无' for l in meaningful):
+            empty_count += 1
+        if meaningful and all(l.strip() == '暂无' for l in meaningful):
+            continue
+        kept_sections.append((heading, content_lines))
+
+    # 未出现过「暂无」标记 → 不做任何缩减（如仅标题、无空章节的记忆）
+    if empty_count == 0:
+        return memory
+
+    # 全部为空 → 返回「暂无」
+    if not kept_sections:
+        return '暂无'
+
+    # 拼接保留的章节
+    result_parts = []
+    for heading, content_lines in kept_sections:
+        result_parts.append(heading)
+        result_parts.extend(content_lines)
+    return '\n'.join(result_parts).strip()
+
+
 def get_base_node_model(application, model_type):
     """
     解析基本信息节点(base-node)实际使用的模型配置。

@@ -12,6 +12,7 @@ import problem from './problem'
 import applicationOverview from './application-overview'
 import paragraph from './paragraph'
 import chatLog from './chat-log'
+import longTermMemory from './long-term-memory'
 import chatUser from './chat-user'
 import operateLog from './operate-log'
 import shared from './shared'
@@ -31,6 +32,7 @@ export default {
   applicationOverview,
   paragraph,
   chatLog,
+  longTermMemory,
   chatUser,
   operateLog,
   shared,

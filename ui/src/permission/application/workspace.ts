@@ -517,6 +517,23 @@ const workspace = {
   access_read: () => false,
   chat_user_read: () => false,
   chat_log_read: () => false,
+  long_term_memory_edit: (source_id: string) =>
+    hasPermission(
+      [
+        new ComplexPermission(
+          [RoleConst.USER],
+          [PermissionConst.APPLICATION.getApplicationWorkspaceResourcePermission(source_id)],
+          [],
+          'AND',
+        ),
+        RoleConst.WORKSPACE_MANAGE.getWorkspaceRole,
+        PermissionConst.APPLICATION_CHAT_LOG_ANNOTATION.getWorkspacePermissionWorkspaceManageRole,
+        PermissionConst.APPLICATION_CHAT_LOG_ANNOTATION.getApplicationWorkspaceResourcePermission(
+          source_id,
+        ),
+      ],
+      'OR',
+    ),
 }
 
 export default workspace
