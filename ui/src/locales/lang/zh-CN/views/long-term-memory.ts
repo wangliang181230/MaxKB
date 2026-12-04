@@ -1,0 +1,15 @@
+export default {
+  title: '长期记忆数据管理',
+  chatUser: '对话用户',
+  memory: '记忆内容',
+  lastExtractTime: '上次提取记忆时间',
+  updateTime: '更新时间',
+  editTitle: '编辑长期记忆',
+  addTitle: '添加长期记忆',
+  chatUserPlaceholder: '请选择对话用户',
+  hasMemory: '（已有记忆）',
+  startTime: '开始日期',
+  endTime: '结束日期',
+  memoryPlaceholder: '请输入长期记忆内容',
+  deleteConfirm: '删除后该对话用户的长期记忆将被清除，且不可恢复，请谨慎操作。',
+}
