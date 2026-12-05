@@ -12,5 +12,4 @@ export default {
   startTime: '開始日期',
   endTime: '結束日期',
   memoryPlaceholder: '請輸入長期記憶內容',
-  deleteConfirm: '刪除後該對話用戶的長期記憶將被清除，且不可恢復，請謹慎操作。',
 }

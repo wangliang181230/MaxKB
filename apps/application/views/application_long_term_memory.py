@@ -145,23 +145,3 @@ class ApplicationLongTermMemory(APIView):
             return result.success(ApplicationLongTermMemoryOperateSerializer(
                 data={**request.data, 'workspace_id': workspace_id, 'application_id': application_id,
                       'memory_id': memory_id}).edit({**request.data}))
-
-        @extend_schema(
-            methods=['DELETE'],
-            description=_("Delete the long-term memory"),
-            summary=_("Delete the long-term memory"),
-            operation_id=_("Delete the long-term memory"),  # type: ignore
-            parameters=ApplicationLongTermMemoryOperateAPI.get_parameters(),
-            responses=ApplicationLongTermMemoryOperateAPI.get_response(),
-            tags=[_("Application/Long-term Memory")]  # type: ignore
-        )
-        @has_permissions(PermissionConstants.APPLICATION_CHAT_LOG_ANNOTATION.get_workspace_application_permission(),
-                         PermissionConstants.APPLICATION_CHAT_LOG_ANNOTATION.get_workspace_permission_workspace_manage_role(),
-                         ViewPermission([RoleConstants.USER.get_workspace_role()],
-                                        [PermissionConstants.APPLICATION.get_workspace_application_permission()],
-                                        CompareConstants.AND),
-                         RoleConstants.WORKSPACE_MANAGE.get_workspace_role())
-        def delete(self, request: Request, workspace_id: str, application_id: str, memory_id: str):
-            return result.success(ApplicationLongTermMemoryOperateSerializer(
-                data={'workspace_id': workspace_id, 'application_id': application_id,
-                      'memory_id': memory_id}).delete())

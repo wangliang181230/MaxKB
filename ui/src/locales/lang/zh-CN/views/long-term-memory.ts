@@ -12,5 +12,4 @@ export default {
   startTime: '开始日期',
   endTime: '结束日期',
   memoryPlaceholder: '请输入长期记忆内容',
-  deleteConfirm: '删除后该对话用户的长期记忆将被清除，且不可恢复，请谨慎操作。',
 }

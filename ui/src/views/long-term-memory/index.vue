@@ -79,7 +79,7 @@
             <span class="table-memory" :title="row.memory">{{ row.memory || '-' }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="$t('views.longTermMemory.lastExtractTime')" align="center" width="170">
+        <el-table-column :label="$t('views.longTermMemory.lastExtractTime')" align="center" width="180">
           <template #default="{ row }">
             {{ row.last_extract_time ? datetimeFormat(row.last_extract_time) : '-' }}
           </template>
@@ -89,13 +89,10 @@
             {{ datetimeFormat(row.update_time) }}
           </template>
         </el-table-column>
-        <el-table-column :label="$t('common.operation')" align="center" width="100">
+        <el-table-column :label="$t('common.operation')" align="center" width="60">
           <template #default="{ row }">
             <el-button type="primary" link @click.stop="openEditDialog(row)" v-if="canEdit">
               <AppIcon iconName="app-edit"></AppIcon>
-            </el-button>
-            <el-button type="primary" link @click.stop="deleteMemory(row)" v-if="canEdit">
-              <AppIcon iconName="app-delete"></AppIcon>
             </el-button>
           </template>
         </el-table-column>
@@ -203,7 +200,7 @@
 <script lang="ts" setup>
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { MsgSuccess, MsgConfirm } from '@/utils/message'
+import { MsgSuccess } from '@/utils/message'
 import { datetimeFormat } from '@/utils/time'
 import { t } from '@/locales'
 import longTermMemoryApi from '@/api/application/long-term-memory'
@@ -335,21 +332,6 @@ function submitEdit() {
     .finally(() => {
       submitLoading.value = false
     })
-}
-
-function deleteMemory(row: any) {
-  MsgConfirm(t('common.tip'), t('views.longTermMemory.deleteConfirm'), {
-    confirmButtonText: t('common.confirm'),
-    cancelButtonText: t('common.cancel'),
-    type: 'warning',
-  })
-    .then(() => {
-      longTermMemoryApi.delLongTermMemory(id as string, row.id, loading).then(() => {
-        MsgSuccess(t('common.deleteSuccess'))
-        getList()
-      })
-    })
-    .catch(() => {})
 }
 
 function loadChatUserList() {

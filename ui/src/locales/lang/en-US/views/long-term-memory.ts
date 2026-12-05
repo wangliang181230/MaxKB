@@ -12,6 +12,4 @@ export default {
   startTime: 'Start date',
   endTime: 'End date',
   memoryPlaceholder: 'Please enter the long-term memory content',
-  deleteConfirm:
-    'Deleting will clear this chat user\'s long-term memory and cannot be undone. Please proceed with caution.',
 }

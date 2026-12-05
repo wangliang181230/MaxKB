@@ -1,5 +1,5 @@
 import { Result } from '@/request/Result'
-import { get, put, del, post } from '@/request/index'
+import { get, put, post } from '@/request/index'
 import type { pageRequest } from '@/api/type/common'
 import { type Ref } from 'vue'
 import useStore from '@/stores'
@@ -47,19 +47,6 @@ const putLongTermMemory: (
 }
 
 /**
- * 删除长期记忆
- * @param application_id 智能体id
- * @param memory_id      长期记忆id
- */
-const delLongTermMemory: (
-  application_id: string,
-  memory_id: string,
-  loading?: Ref<boolean>,
-) => Promise<Result<any>> = (application_id, memory_id, loading) => {
-  return del(`${prefix.value}/${application_id}/long_term_memory/${memory_id}`, undefined, {}, loading)
-}
-
-/**
  * 获取当前智能体下的对话用户列表（含是否已有长期记忆）
  * @param application_id 智能体id
  */
@@ -86,7 +73,6 @@ const postLongTermMemory: (
 export default {
   getLongTermMemoryPage,
   putLongTermMemory,
-  delLongTermMemory,
   getChatUserList,
   postLongTermMemory,
 }

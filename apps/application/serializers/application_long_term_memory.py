@@ -265,9 +265,3 @@ class ApplicationLongTermMemoryOperateSerializer(serializers.Serializer):
         memory.memory = instance.get('memory')
         memory.save()
         return True
-
-    def delete(self, with_valid=True):
-        if with_valid:
-            self.is_valid(raise_exception=True)
-        self.get_instance().delete()
-        return True
