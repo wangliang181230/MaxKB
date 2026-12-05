@@ -42,7 +42,7 @@
         </div>
         <div class="flex align-center">
           <el-button type="primary" @click="openCreateDialog" v-if="canEdit">
-            <el-icon>
+            <el-icon class="mr-8">
               <Plus />
             </el-icon>
             {{ $t('views.longTermMemory.addTitle') }}
