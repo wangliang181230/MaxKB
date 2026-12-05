@@ -1,6 +1,7 @@
 export default {
   title: '长期记忆数据管理',
   chatUser: '对话用户',
+  viewChatLog: '查看该用户的对话日志',
   memory: '记忆内容',
   lastExtractTime: '上次提取记忆时间',
   updateTime: '更新时间',

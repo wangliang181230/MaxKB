@@ -1,6 +1,7 @@
 export default {
   title: '長期記憶數據管理',
   chatUser: '對話用戶',
+  viewChatLog: '查看該用戶的對話日誌',
   memory: '記憶內容',
   lastExtractTime: '上次提取記憶時間',
   updateTime: '更新時間',

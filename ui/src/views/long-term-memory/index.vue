@@ -62,7 +62,16 @@
       >
         <el-table-column prop="chat_user_id" :label="$t('views.longTermMemory.chatUser')" width="140">
           <template #default="{ row }">
-            <span :title="row.chat_user_id">{{ row.asker?.username || row.chat_user_id }}</span>
+            <el-link
+              v-if="row.asker?.username"
+              type="primary"
+              underline="always"
+              :title="$t('views.longTermMemory.viewChatLog')"
+              @click.stop="goToChatLog(row)"
+            >
+              {{ row.asker.username }}
+            </el-link>
+            <span v-else :title="row.chat_user_id">{{ row.chat_user_id }}</span>
           </template>
         </el-table-column>
         <el-table-column :label="$t('views.longTermMemory.memory')">
@@ -193,7 +202,7 @@
 
 <script lang="ts" setup>
 import { ref, reactive, computed, onMounted } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { MsgSuccess, MsgConfirm } from '@/utils/message'
 import { datetimeFormat } from '@/utils/time'
 import { t } from '@/locales'
@@ -201,6 +210,7 @@ import longTermMemoryApi from '@/api/application/long-term-memory'
 import permissionMap from '@/permission'
 
 const route = useRoute()
+const router = useRouter()
 const {
   params: { id },
 } = route as any
@@ -299,6 +309,16 @@ function openEditDialog(row: any) {
 function handleRowClick(row: any) {
   if (!canEdit.value) return
   openEditDialog(row)
+}
+
+// 点击对话用户姓名，跳转到对话日志并按该用户名查询
+function goToChatLog(row: any) {
+  const username = row.asker?.username
+  if (!username) return
+  router.push({
+    path: route.path.replace('long-term-memory', 'chat-log'),
+    query: { username, search_type: 'username' },
+  })
 }
 
 function submitEdit() {

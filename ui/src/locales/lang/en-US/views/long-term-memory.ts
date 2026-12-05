@@ -1,6 +1,7 @@
 export default {
   title: 'Long-term Memory',
   chatUser: 'Chat User',
+  viewChatLog: 'View chat logs of this user',
   memory: 'Memory Content',
   lastExtractTime: 'Last Extract Time',
   updateTime: 'Update Time',
