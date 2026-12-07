@@ -262,6 +262,10 @@ class ApplicationLongTermMemoryOperateSerializer(serializers.Serializer):
             self.is_valid(raise_exception=True)
             ApplicationLongTermMemoryEditSerializer(data=instance).is_valid(raise_exception=True)
         memory = self.get_instance()
-        memory.memory = instance.get('memory')
+        new_memory = instance.get('memory')
+        # 内容未变化时不保存，避免刷新 update_time
+        if memory.memory == new_memory:
+            return True
+        memory.memory = new_memory
         memory.save()
         return True
