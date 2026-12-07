@@ -1,12 +1,32 @@
 <template>
   <el-drawer
     v-model="drawer"
-    :title="$t('common.debug')"
     direction="rtl"
     :before-close="close"
     :destroy-on-close="true"
     size="1000px"
   >
+    <template #header>
+      <div class="flex align-center" style="margin-left: -8px; position: relative; width: 100%">
+        <el-button class="cursor mr-4" link @click.prevent="close">
+          <el-icon :size="20">
+            <Back />
+          </el-icon>
+        </el-button>
+        <h4>{{ $t('common.debug') }}</h4>
+        <div
+          class="flex align-center"
+          style="position: absolute; left: 50%; transform: translateX(-50%)"
+        >
+          <DebugHistorySelect
+            ref="historySelectRef"
+            :preview-builder="buildPayloadPairs"
+            :detail-builder="buildDetailSections"
+            @apply="applyHistoryPayload"
+          />
+        </div>
+      </div>
+    </template>
     <h4 class="title-decoration-1 mb-16" v-if="userInputFieldList.length > 0">
       {{ $t('common.param.inputParam') }}
     </h4>
@@ -44,6 +64,7 @@
           />
           <JsonInput
             v-if="['array', 'dict'].includes(item.type)"
+            :key="`${item.field}-${formApplyVersion}`"
             v-model="userInputForm[item.field]"
           />
           <el-input-number
@@ -73,6 +94,9 @@ import { loadSharedApi } from '@/utils/dynamics-api/shared-api'
 import JsonInput from '@/components/dynamics-form/items/JsonInput.vue'
 import { type FormInstance } from 'element-plus'
 import ResultDrawer from './ResultDrawer.vue'
+import DebugHistorySelect from '@/components/debug-history-select/index.vue'
+import { isDebugValueEmpty } from '@/utils/tool-debug-history'
+import { t } from '@/locales'
 import { number } from 'echarts'
 const index = ref<number>(0)
 const route = useRoute()
@@ -119,12 +143,37 @@ const formRef = ref<FormInstance>()
 const userInputForm = ref<any>({})
 const ToolResultDrawerRef = ref()
 
+// 调试参数历史：缓存与选择 UI 由 DebugHistorySelect 组件统一管理
+const historySelectRef = ref()
+
+const buildPayloadPairs = (payload: any) =>
+  Object.entries(payload?.values || {}).map(([name, value]) => ({ name, value }))
+
+const buildDetailSections = (payload: any) => [
+  { title: t('common.param.inputParam'), pairs: buildPayloadPairs(payload) },
+]
+
+// 回填版本号：历史应用后强制重建 JsonInput，避免其内部键入缓存 / Codemirror 外部更新不同步导致 array、dict 字段不刷新
+const formApplyVersion = ref(0)
+
+const applyHistoryPayload = (payload: any) => {
+  userInputForm.value = { ...(payload?.values || {}) }
+  formApplyVersion.value++
+}
+
 const run = () => {
   if (userInputFieldList.value.length === 0) {
     ToolResultDrawerRef.value?.open(toolDetail.value.id, userInputForm.value)
   } else {
     formRef.value?.validate((valid: boolean) => {
       if (!valid) return
+      // 参数值为空的不记录到历史记录中
+      const historyValues = Object.fromEntries(
+        Object.entries({ ...userInputForm.value }).filter(([, value]) => !isDebugValueEmpty(value)),
+      )
+      if (Object.keys(historyValues).length > 0) {
+        historySelectRef.value?.save({ values: historyValues })
+      }
       ToolResultDrawerRef.value?.open(toolDetail.value.id, userInputForm.value)
     })
   }
@@ -134,6 +183,10 @@ const drawer = ref<boolean>(false)
 const open = (toolId: any) => {
   getDetail(toolId)
   drawer.value = true
+  nextTick(() => {
+    // 组件挂载后加载历史并默认回填最近一条
+    historySelectRef.value?.init(String(toolId))
+  })
 }
 const close = () => {
   drawer.value = false
