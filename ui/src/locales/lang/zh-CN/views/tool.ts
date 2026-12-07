@@ -118,6 +118,8 @@ export default {
       runResult: '运行结果',
       runSuccess: '运行成功',
       runFailed: '运行失败',
+      paramHistory: '历史参数',
+      clearHistory: '清空历史',
     },
   },
 }
