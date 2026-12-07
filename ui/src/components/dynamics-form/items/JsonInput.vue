@@ -51,12 +51,28 @@ import { json, jsonParseLinter } from '@codemirror/lang-json'
 import { oneDark } from '@codemirror/theme-one-dark'
 import { Codemirror } from 'vue-codemirror'
 import { linter } from '@codemirror/lint'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { t } from '@/locales'
 const props = withDefaults(defineProps<{ modelValue?: any }>(), { modelValue: () => {} })
 const emit = defineEmits(['update:modelValue'])
 
 const cache_model_value_str = ref<string>()
+
+// 外部整体替换 modelValue（如历史参数回填）时丢弃内部缓存，否则 getter 永远返回缓存的旧字符串；
+// 自身输入触发的 emit 与缓存内容一致，不会被误清
+watch(
+  () => props.modelValue,
+  (val) => {
+    if (cache_model_value_str.value === undefined) return
+    try {
+      if (JSON.stringify(val) !== JSON.stringify(JSON.parse(cache_model_value_str.value))) {
+        cache_model_value_str.value = undefined
+      }
+    } catch (e) {
+      cache_model_value_str.value = undefined
+    }
+  },
+)
 
 const model_value = computed({
   get: () => {
