@@ -118,6 +118,8 @@ export default {
       runResult: 'Run Result',
       runSuccess: 'Successful',
       runFailed: 'Run Failed',
+      paramHistory: 'Parameter History',
+      clearHistory: 'Clear History',
     },
   },
 }

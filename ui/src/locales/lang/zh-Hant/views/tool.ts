@@ -113,6 +113,8 @@ export default {
       runResult: '運行結果',
       runSuccess: '運行成功',
       runFailed: '運行失敗',
+      paramHistory: '歷史參數',
+      clearHistory: '清空歷史',
     },
   },
 }
