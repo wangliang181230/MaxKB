@@ -1,6 +1,8 @@
 # coding=utf-8
 import base64
+import json
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
 from typing import Dict, Optional, Any, Iterator, cast, Union, Sequence, Callable, Mapping, AsyncIterator
 
 from langchain_core.language_models import LanguageModelInput
@@ -17,11 +19,95 @@ from requests.exceptions import ReadTimeout
 
 from common.config.tokenizer_manage_config import TokenizerManage
 from common.utils.logger import maxkb_logger
+from maxkb.const import CONFIG
 
 
 def custom_get_token_ids(text: str):
     tokenizer = TokenizerManage.get_tokenizer()
     return tokenizer.encode(text)
+
+
+# 一次接口调用的入参和出参需要合并成一条日志，但请求体在调用栈内部才构造出来，模型实例又会被并发
+# 复用，因此用 ContextVar 暂存（线程与 async 任务各自独立，不会串号）。
+_llm_request_payload: ContextVar = ContextVar("llm_request_payload", default=None)
+
+
+def _is_llm_io_log_enabled() -> bool:
+    """是否需要打印大模型接口的原始报文。
+
+    默认跟随 DEBUG：开发环境打开，生产环境关闭。需要单独控制时设置环境变量
+    MAXKB_LOG_LLM_IO=False 或 MAXKB_LOG_LLM_IO=True。
+    """
+    value = CONFIG.get("LOG_LLM_IO")
+    if value is None:
+        value = CONFIG.get("DEBUG", False)
+    return str(value).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _to_json(obj) -> str:
+    """转 JSON 文本，不可序列化对象降级为字符串，保证不影响正常调用。"""
+    try:
+        return json.dumps(obj, indent=2, ensure_ascii=False, sort_keys=False)
+    except Exception:
+        return str(obj)
+
+
+def _to_api_message(message) -> dict:
+    """把 LangChain 消息还原成接口里的 message 结构。"""
+    role_map = {"system": "system", "human": "user", "ai": "assistant", "tool": "tool"}
+    api_message = {
+        "role": role_map.get(getattr(message, "type", ""), "assistant"),
+        "content": getattr(message, "content", ""),
+    }
+    additional_kwargs = getattr(message, "additional_kwargs", None) or {}
+    if additional_kwargs.get("reasoning_content"):
+        api_message["reasoning_content"] = additional_kwargs["reasoning_content"]
+    tool_calls = [
+        {
+            "id": tool_call.get("id"),
+            "type": "function",
+            "function": {
+                "name": tool_call.get("name"),
+                "arguments": _to_json(tool_call.get("args") or {}),
+            },
+        }
+        for tool_call in (getattr(message, "tool_calls", None) or [])
+    ]
+    # 流式拼接出的工具参数不是合法 JSON 时 LangChain 会放到 invalid_tool_calls，保留原始片段
+    tool_calls += [
+        {
+            "id": tool_call.get("id"),
+            "type": "function",
+            "function": {
+                "name": tool_call.get("name"),
+                "arguments": tool_call.get("args"),
+            },
+        }
+        for tool_call in (getattr(message, "invalid_tool_calls", None) or [])
+    ]
+    if tool_calls:
+        api_message["tool_calls"] = tool_calls
+    return api_message
+
+
+def _to_api_response(message, extra_metadata: Optional[Mapping[str, Any]] = None) -> dict:
+    """由响应消息与调用元信息构造接口出参结构。"""
+    metadata = {**(extra_metadata or {}), **(getattr(message, "response_metadata", None) or {})}
+    # token_usage 是厂商原样返回的字段名（prompt_tokens/completion_tokens），usage_metadata 是
+    # LangChain 归一化后的结果，优先保留厂商报文。
+    usage = metadata.get("token_usage") or getattr(message, "usage_metadata", None)
+    return {
+        "id": metadata.get("id") or getattr(message, "id", None),
+        "model": metadata.get("model_name") or metadata.get("model"),
+        "choices": [
+            {
+                "index": 0,
+                "message": _to_api_message(message),
+                "finish_reason": metadata.get("finish_reason"),
+            }
+        ],
+        "usage": usage,
+    }
 
 
 def _convert_delta_to_message_chunk(
@@ -124,17 +210,84 @@ class BaseChatOpenAI(ChatOpenAI):
         return self.get_last_generation_info().get('output_tokens',
                                                    self.get_last_generation_info().get('completion_tokens', 0))
 
+    def _get_request_payload(
+        self, input_: LanguageModelInput, *, stop: Optional[list[str]] = None, **kwargs: Any
+    ) -> dict:
+        payload = super()._get_request_payload(input_, stop=stop, **kwargs)
+        # 这里拿到的就是发给接口的完整 body：model、messages（含 system prompt）、tools 的 JSON schema
+        # 以及 temperature 等全部推理参数。
+        if _is_llm_io_log_enabled():
+            _llm_request_payload.set(payload)
+        return payload
+
+    def _log_llm_io(self, message, extra_metadata: Optional[Mapping[str, Any]] = None) -> None:
+        """一次接口调用的完整入参 JSON 与完整出参 JSON 合成一条日志输出。"""
+        payload = _llm_request_payload.get()
+        if payload is None:
+            return
+        _llm_request_payload.set(None)
+        try:
+            maxkb_logger.info(
+                "\n"
+                ">>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>\n"
+                "LLM api io\n"
+                "Request:  ==========================================\n"
+                f"{_to_json(payload)}\n"
+                "Response: ==========================================\n"
+                f"{_to_json(_to_api_response(message, extra_metadata))}\n"
+                "<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<\n"
+                "\n\n\n"
+            )
+        except Exception:
+            maxkb_logger.debug("Failed to log llm api io", exc_info=True)
+
+    def _generate(self, *args: Any, **kwargs: Any):
+        result = super()._generate(*args, **kwargs)
+        if result.generations:
+            generation = result.generations[0]
+            self._log_llm_io(generation.message, {**(result.llm_output or {}), **(generation.generation_info or {})})
+        return result
+
+    async def _agenerate(self, *args: Any, **kwargs: Any):
+        result = await super()._agenerate(*args, **kwargs)
+        if result.generations:
+            generation = result.generations[0]
+            self._log_llm_io(generation.message, {**(result.llm_output or {}), **(generation.generation_info or {})})
+        return result
+
     def _stream(self, *args: Any, **kwargs: Any) -> Iterator[ChatGenerationChunk]:
+        log_io = _is_llm_io_log_enabled()
+        accumulated = None
+        generation_info = None
         for chunk in super()._stream(*args, **kwargs):
             if chunk.message.usage_metadata is not None:
                 self.usage_metadata = chunk.message.usage_metadata
+            if log_io:
+                generation_info = chunk.generation_info or generation_info
+                try:
+                    accumulated = chunk.message if accumulated is None else accumulated + chunk.message
+                except Exception:
+                    accumulated = chunk.message
             yield chunk
+        if accumulated is not None:
+            self._log_llm_io(accumulated, generation_info)
 
     async def _astream(self, *args: Any, **kwargs: Any) -> AsyncIterator[ChatGenerationChunk]:
+        log_io = _is_llm_io_log_enabled()
+        accumulated = None
+        generation_info = None
         async for chunk in super()._astream(*args, **kwargs):
             if chunk.message.usage_metadata is not None:
                 self.usage_metadata = chunk.message.usage_metadata
+            if log_io:
+                generation_info = chunk.generation_info or generation_info
+                try:
+                    accumulated = chunk.message if accumulated is None else accumulated + chunk.message
+                except Exception:
+                    accumulated = chunk.message
             yield chunk
+        if accumulated is not None:
+            self._log_llm_io(accumulated, generation_info)
 
     def _convert_chunk_to_generation_chunk(
             self,
