@@ -31,6 +31,20 @@ from common.utils.logger import maxkb_logger
 
 IS_WINDOWS = sys.platform.startswith('win')
 
+# Windows 子进程必须保留的环境变量。缺 SYSTEMROOT 时 Winsock 初始化会失败（WinError 10106），
+# 以 stdio 拉起的内部 MCP 子进程会在 import asyncio 时退出，表现为连接被关闭。
+_WINDOWS_CHILD_ENV_KEYS = ("SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "TEMP", "TMP", "PATH", "PATHEXT", "COMSPEC")
+
+# 子进程内清理环境变量的实现。Linux 直接清空（沙箱加固）；Windows 上 os.environ.clear()
+# 会让之后首次 socket 初始化 Winsock 失败（WinError 10106）， MySQL/requests 等联网工具全部不可用，
+# 因此仅保留系统必需变量（这些变量本来就不含业务密钥，子进程 env 已是白名单式传入）。
+# 写成单行是为了能直接嵌入不同缩进的代码模板中。
+_ENV_CLEAR_CODE = (
+    "os.environ.clear()"
+    if not IS_WINDOWS
+    else f"for _k in [k for k in os.environ if k not in {tuple(_WINDOWS_CHILD_ENV_KEYS)!r}]: del os.environ[_k]"
+)
+
 _enable_sandbox = bool(int(CONFIG.get("SANDBOX", 1))) and sys.platform.startswith("linux")
 if bool(int(CONFIG.get("SANDBOX", 1))) and not _enable_sandbox:
     maxkb_logger.warning("Python sandbox is Linux-only, disabled on %s.", sys.platform)
@@ -139,7 +153,7 @@ try:
     keywords = {keywords}
     globals_v = {{}}
     {set_run_user}
-    os.environ.clear()
+    {_ENV_CLEAR_CODE}
     with redirect_stdout(open(os.devnull, 'w')):
         exec({dedent(code_str)!a}, globals_v, locals_v)
         f_name, f = {action_function}
@@ -355,7 +369,7 @@ path_to_exclude = ['/opt/py3/lib/python3.11/site-packages', '/opt/maxkb-app/apps
 sys.path = [p for p in sys.path if p not in path_to_exclude]
 sys.path += {_sandbox_python_sys_path}
 {set_run_user}
-os.environ.clear()
+{_ENV_CLEAR_CODE}
 exec({dedent(code)!a})
 """
 
@@ -363,6 +377,12 @@ exec({dedent(code)!a})
         _code = self.generate_mcp_server_code(tool.code, params, tool.name, tool.desc, str(tool.id))
         maxkb_logger.debug("Generating MCP configuration for tool %s", tool.id)
         compressed_and_base64_encoded_code_str = base64.b64encode(gzip.compress(_code.encode())).decode()
+        if IS_WINDOWS:
+            # mcp SDK 的 env 是完全替换子进程环境（不传才用其安全默认集），只留 LD_PRELOAD
+            # 会让子 Python 无法初始化 Winsock；LD_PRELOAD 本身也仅对 Linux 生效。
+            env = {key: value for key, value in os.environ.items() if key in _WINDOWS_CHILD_ENV_KEYS}
+        else:
+            env = {"LD_PRELOAD": f"{_sandbox_path}/lib/sandbox.so"}
         tool_config = {
             "command": sys.executable,
             "args": [
@@ -370,9 +390,7 @@ exec({dedent(code)!a})
                 f"import base64,gzip; exec(gzip.decompress(base64.b64decode('{compressed_and_base64_encoded_code_str}')).decode())",
             ],
             "cwd": _sandbox_path,
-            "env": {
-                "LD_PRELOAD": f"{_sandbox_path}/lib/sandbox.so",
-            },
+            "env": env,
             "transport": "stdio",
         }
         return InternalMCPConfig(tool_config)
@@ -431,7 +449,7 @@ exec({dedent(code)!a})
         }
         if IS_WINDOWS:
             # Windows 子进程需要 SystemRoot/TEMP 等环境变量，否则 ssl/tempfile 等模块可能异常
-            for _env_key in ("SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "TEMP", "TMP", "PATH"):
+            for _env_key in _WINDOWS_CHILD_ENV_KEYS:
                 if _env_key in os.environ:
                     kwargs["env"][_env_key] = os.environ[_env_key]
 
