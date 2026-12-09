@@ -13,6 +13,15 @@
         </el-avatar>
         <ToolIcon v-else :size="24" class="mr-4" />
         <span class="ml-4">{{ toolCallsContent.title || '-' }}</span>
+        <!-- 每批工具的第一个工具标题右边展示生成调用参数消耗的输入/输出 token -->
+        <span
+          v-if="toolCallsContent.args_tokens"
+          class="ml-8 color-secondary"
+          style="font-size: 12px"
+        >
+          {{ $t('aiChat.KnowledgeSource.consume') }}: ( in: {{ toolCallsContent.args_tokens.in }}, out:
+          {{ toolCallsContent.args_tokens.out }} )
+        </span>
       </div>
       <div>
         <el-icon class="arrow-icon" :class="showContent ? 'rotate-180' : ''">

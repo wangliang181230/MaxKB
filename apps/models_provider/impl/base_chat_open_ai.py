@@ -1,12 +1,11 @@
 # coding=utf-8
 import base64
 import json
-from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from typing import Dict, Optional, Any, Iterator, cast, Union, Sequence, Callable, Mapping, AsyncIterator
 
 from langchain_core.language_models import LanguageModelInput
-from langchain_core.messages import BaseMessage, get_buffer_string, BaseMessageChunk, HumanMessageChunk, AIMessageChunk, \
+from langchain_core.messages import BaseMessage, BaseMessageChunk, HumanMessageChunk, AIMessageChunk, \
     SystemMessageChunk, FunctionMessageChunk, ChatMessageChunk
 from langchain_core.messages.ai import UsageMetadata
 from langchain_core.messages.tool import tool_call_chunk, ToolMessageChunk
@@ -15,7 +14,6 @@ from langchain_core.runnables import RunnableConfig, ensure_config
 from langchain_core.tools import BaseTool
 from langchain_openai import ChatOpenAI
 from langchain_openai.chat_models.base import _create_usage_metadata
-from requests.exceptions import ReadTimeout
 
 from common.config.tokenizer_manage_config import TokenizerManage
 from common.utils.logger import maxkb_logger
@@ -171,6 +169,11 @@ def _convert_delta_to_message_chunk(
 class BaseChatOpenAI(ChatOpenAI):
     usage_metadata: dict = {}
     custom_get_token_ids = custom_get_token_ids
+    # MaxKB 的模型几乎都带自定义 api_base，而 langchain_openai 仅在“默认 base_url + 默认 client”时才
+    # 自动开启 stream_usage（见 ChatOpenAI.model_post_init）。一旦自定义 api_base，stream_usage 会是
+    # None(关闭)，导致 _stream/_astream 不带 stream_options={"include_usage": True}，流式响应就拿不到
+    # usage，token 统计时有时无。这里显式强制开启，保证 OpenAI 兼容协议的流式调用稳定回传 usage。
+    stream_usage: bool = True
 
     def get_last_generation_info(self) -> Optional[Dict[str, Any]]:
         return self.usage_metadata
@@ -183,32 +186,18 @@ class BaseChatOpenAI(ChatOpenAI):
             ] = None,
             timeout: Optional[float] = 0.5,
     ) -> int:
-        if self.usage_metadata is None or self.usage_metadata == {}:
-
-            with ThreadPoolExecutor(max_workers=1) as executor:
-                future = executor.submit(super().get_num_tokens_from_messages, messages, tools)
-                try:
-                    response = future.result(timeout=timeout)
-                    maxkb_logger.info("请求成功（未超时）")
-                    return response
-                except Exception as e:
-                    if isinstance(e, ReadTimeout):
-                        raise  # 继续抛出
-                    else:
-                        tokenizer = TokenizerManage.get_tokenizer()
-                        return sum([len(tokenizer.encode(get_buffer_string([m]))) for m in messages])
-
-        return self.usage_metadata.get('input_tokens', self.usage_metadata.get('prompt_tokens', 0))
+        # token 消耗一律以大模型返回的真实 usage 为准，不再基于内容做分词估算；无 usage 则计 0。
+        if not self.usage_metadata:
+            return 0
+        return int(self.usage_metadata.get('input_tokens', self.usage_metadata.get('prompt_tokens', 0)) or 0)
 
     def get_num_tokens(self, text: str) -> int:
-        if self.usage_metadata is None or self.usage_metadata == {}:
-            try:
-                return super().get_num_tokens(text)
-            except Exception as e:
-                tokenizer = TokenizerManage.get_tokenizer()
-                return len(tokenizer.encode(text))
-        return self.get_last_generation_info().get('output_tokens',
-                                                   self.get_last_generation_info().get('completion_tokens', 0))
+        # token 消耗一律以大模型返回的真实 usage 为准，不再基于内容做分词估算；无 usage 则计 0。
+        if not self.usage_metadata:
+            return 0
+        last_generation_info = self.get_last_generation_info() or {}
+        return int(last_generation_info.get('output_tokens',
+                                            last_generation_info.get('completion_tokens', 0)) or 0)
 
     def _get_request_payload(
         self, input_: LanguageModelInput, *, stop: Optional[list[str]] = None, **kwargs: Any

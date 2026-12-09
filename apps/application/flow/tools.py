@@ -41,7 +41,13 @@ from asgiref.sync import sync_to_async
 from common.result import result
 from common.utils.common import get_env_int, normalize_uuid
 from common.utils.logger import maxkb_logger
-from deepagents import create_deep_agent
+from deepagents import (
+    GeneralPurposeSubagentProfile,
+    HarnessProfile,
+    create_deep_agent,
+    register_harness_profile,
+)
+from langchain.agents.middleware.types import AgentMiddleware
 from django.db.models import OuterRef, QuerySet, Subquery
 from django.http import StreamingHttpResponse
 from django.utils.translation import gettext_lazy as _
@@ -333,7 +339,9 @@ def to_stream_response_simple(stream_event):
     return r
 
 
-def generate_tool_message_complete(icon, name, input_content, output_content, run_time, tool_id=None, tool_record_id=None):
+def generate_tool_message_complete(
+    icon, name, input_content, output_content, run_time, tool_id=None, tool_record_id=None, args_tokens=None
+):
     """生成包含输入和输出的工具消息模版"""
     # 确保输入内容是字符串，如果不是则尝试转换为 JSON 字符串
     if not isinstance(input_content, str):
@@ -352,13 +360,30 @@ def generate_tool_message_complete(icon, name, input_content, output_content, ru
         content["tool_id"] = tool_id
     if tool_record_id:
         content["tool_record_id"] = tool_record_id
+    if args_tokens and (args_tokens.get("in") or args_tokens.get("out")):
+        # 本批工具调用参数消耗的输入/输出 token，仅写入每批第一个工具，展示在标题右边
+        content["args_tokens"] = args_tokens
     return f"<tool_calls_render>{json.dumps(content, ensure_ascii=False)}</tool_calls_render>"
 
 
-def _parse_tool_result(content):
+def _parse_tool_result(content, artifact=None):
+    """Return (tool_id, tool_record_id, record data, display data) without changing the message.
+
+    ids 优先取自 ToolMessage.artifact：artifact 只留在消息对象上，不会随 content 一起提交给大模型。
+    content 里的同名字段仍会取出（并从 record/display 中丢弃），用于兼容旧结果与历史数据。
+    """
+    tool_id, tool_record_id, record_data, display_data = _parse_tool_content(content)
+    if isinstance(artifact, dict):
+        # artifact 是本次调用的权威来源，优先于工具结果里可能重名的字段
+        tool_id = artifact.get("tool_id") or tool_id
+        tool_record_id = artifact.get("tool_record_id") or tool_record_id
+    return tool_id, tool_record_id, record_data, display_data
+
+
+def _parse_tool_content(content):
     """Return (tool_id, tool_record_id, record data, display data) without changing the message."""
     if isinstance(content, list):
-        parts = [_parse_tool_result(part) for part in content]
+        parts = [_parse_tool_content(part) for part in content]
         if len(parts) == 1:
             return parts[0]
         tool_id = next((part[0] for part in parts if part[0]), None)
@@ -389,6 +414,38 @@ def _parse_tool_result(content):
             tool_record_id = output.pop("tool_record_id", None) or tool_record_id
         return tool_id, tool_record_id, content, output
     return tool_id, tool_record_id, content, content
+
+
+_TOOL_MESSAGE_ID_FIELDS = ("tool_id", "tool_record_id")
+
+
+def strip_tool_message_ids(content):
+    """返回剔除执行详情 id 后的副本，用于提交给大模型。
+
+    tool_id/tool_record_id 只用于前端按本次调用查询工具执行详情，但自定义工具经沙箱 MCP
+    返回时会被包成 {"result": ..., "tool_id": ...} 一并写进 ToolMessage.content，LangGraph
+    用同一条消息再次请求模型时就会把它发给模型（既浪费 token 又可能被伪造）。这里只处理发给
+    模型的副本，原始 content 不动，落库与展示仍保留 id。
+    """
+    if isinstance(content, list):
+        return [strip_tool_message_ids(part) for part in content]
+    if isinstance(content, dict):
+        cleaned = {k: v for k, v in content.items() if k not in _TOOL_MESSAGE_ID_FIELDS}
+        # text 内容块的正文本身可能是嵌套 JSON，继续剔除其中同名字段
+        if cleaned.get("type") == "text" and isinstance(cleaned.get("text"), str):
+            cleaned["text"] = strip_tool_message_ids(cleaned["text"])
+        return cleaned
+    if isinstance(content, str):
+        try:
+            parsed = json.loads(content)
+        except (TypeError, ValueError):
+            return content
+        if not isinstance(parsed, (dict, list)):
+            return content
+        cleaned = strip_tool_message_ids(parsed)
+        # 未命中时保持原字符串，不重新序列化改变格式
+        return content if cleaned == parsed else json.dumps(cleaned, ensure_ascii=False)
+    return content
 
 
 def _tool_result_for_display(content, media=False):
@@ -527,6 +584,278 @@ async def _initialize_skills(mcp_servers, temp_dir) -> SandboxMCPBackend:
     return SandboxMCPBackend(mcp_config)
 
 
+# general-purpose 子智能体与待办清单只能按 harness profile 的 provider key 关闭，记录已注册的
+# provider，避免每次对话都重复注册（重复注册会走一遍 merge 并打日志）。
+_gp_subagent_disabled_providers = set()
+
+# deepagents 的 create_deep_agent(tools=...) 是叠加语义：内置的待办/文件系统/命令行工具永远会被
+# 注入，MaxKB 无法通过 tools 参数去掉它们。AI 对话节点只调用 MaxKB 自己挂载的工具，这些内置工具
+# 既不会执行本地命令也用不上，却要在每一轮对话里把 schema 和用法说明一并发给模型。
+# 其中 read_file / execute 是技能（skills）加载 SKILL.md 及其脚本所需，仅在配置了技能时保留。
+_deep_agent_excluded_tools = frozenset({
+    "write_todos", "ls", "glob", "grep", "write_file", "edit_file", "execute", "read_file",
+})
+_skill_required_tools = frozenset({"read_file", "execute"})
+
+# deepagents 拼装 system prompt 时会固定追加两类与 AI 对话无关的说明：BASE_AGENT_PROMPT（子智能体那套
+# 工作方式）与 FilesystemMiddleware 的文件系统/命令行用法。create_deep_agent 没有关闭它们的入口
+# （FilesystemMiddleware 支持 system_prompt 覆盖，但主智能体的实例由 deepagents 内部构造，不可替换），
+# 因此只能在模型调用前按段落特征裁掉。第二列是该段落随哪个内置工具注入，工具被保留时说明也要保留。
+_deep_agent_prompt_signatures = (
+    ("You are a deep agent", None),
+    ("## Following Conventions", "read_file"),
+    ("## Filesystem Tools", "read_file"),
+    ("## Large Tool Results", "read_file"),
+    ("## Execute Tool", "execute"),
+)
+
+
+def _strip_deep_agent_prompt(text: str, signatures: tuple[str, ...]) -> str:
+    """从 system prompt 里裁掉 deepagents 追加的说明段落。
+
+    节点自己的提示词可能被拼在同一文本开头，所以按最早出现的特征位置截断，而不是整段丢弃。
+
+    :param text: 待裁剪的文本
+    :param signatures: 本次对话需要裁掉的段落特征
+    :return: 裁剪后的文本
+    """
+    cut = len(text)
+    for signature in signatures:
+        index = text.find(signature)
+        if index != -1:
+            cut = min(cut, index)
+    return text[:cut].rstrip()
+
+
+def _tool_name(tool) -> str | None:
+    """取工具名，兼容 BaseTool 实例与 dict 两种形式。
+
+    :param tool: 待取名的工具
+    :return: 工具名，取不到时返回 None
+    """
+    if isinstance(tool, dict):
+        name = (tool.get("function") or {}).get("name") or tool.get("name")
+        return name if isinstance(name, str) else None
+    name = getattr(tool, "name", None)
+    return name if isinstance(name, str) else None
+
+
+class _BuiltinToolFilterMiddleware(AgentMiddleware):
+    """在模型调用前剔除 deepagents 注入的内置工具及其使用说明。
+
+    profile 的 excluded_tools 是全局注册且按并集合并的，无法随“本次对话是否配置了技能”变化，
+    因此用一个用户态 middleware 按请求过滤 request.tools（与 deepagents 内部实现一致，放在工具
+    注入类 middleware 之后执行）。
+
+    工具被剔除后，FilesystemMiddleware 仍会把对应的用法说明发给模型（它的拼装发生在本 middleware
+    之前，看不到过滤后的工具列表），所以这里同步裁掉提示词段落。
+    """
+
+    def __init__(self, excluded: frozenset[str]) -> None:
+        super().__init__()
+        self._excluded = excluded
+        self._signatures = tuple(
+            heading for heading, owner in _deep_agent_prompt_signatures if owner is None or owner in excluded
+        )
+
+    def _filter(self, request):
+        if not self._excluded:
+            return request
+        request = request.override(tools=[tool for tool in request.tools if _tool_name(tool) not in self._excluded])
+        return self._trim_system_prompt(request)
+
+    def _trim_system_prompt(self, request):
+        """逐内容块裁掉 deepagents 的说明，保留节点提示词与其他类型的内容块。
+
+        :param request: 已过滤工具后的模型请求
+        :return: 同步裁减 system prompt 后的模型请求
+        """
+        system = request.system_message
+        if system is None or not self._signatures:
+            return request
+        trimmed, changed = [], False
+        for block in system.content_blocks:
+            if block.get("type") != "text":
+                trimmed.append(block)
+                continue
+            text = _strip_deep_agent_prompt(block.get("text", "") or "", self._signatures)
+            if text != block.get("text", ""):
+                changed = True
+            if text:
+                # 保留 cache_control 等前置 middleware 已打的标记，只替换文本
+                trimmed.append({**block, "text": text})
+        if not changed:
+            return request
+        # 只剩一段纯文本时还原成字符串，不必给模型一个单元素内容块列表
+        content = trimmed[0]["text"] if len(trimmed) == 1 and trimmed[0].get("type") == "text" else trimmed
+        return request.override(system_message=system.model_copy(update={"content": content}))
+
+    def wrap_model_call(self, request, handler):
+        """同步过滤后交给下层。
+
+        :param request: 模型请求
+        :param handler: 下层 handler
+        :return: 模型响应
+        """
+        return handler(self._filter(request))
+
+    async def awrap_model_call(self, request, handler):
+        """异步过滤后交给下层。
+
+        :param request: 模型请求
+        :param handler: 下层 handler
+        :return: 模型响应
+        """
+        return await handler(self._filter(request))
+
+
+class _ToolMessageIdScrubMiddleware(AgentMiddleware):
+    """提交给大模型前剔除工具返回里的执行详情 id（tool_id/tool_record_id）。
+
+    与内置工具过滤分开：自定义工具经沙箱 MCP 会把 tool_id 写进 ToolMessage.content，
+    LangGraph 用同一条消息再次请求模型时就会带上它。这里只改发给模型的消息副本，
+    原始 ToolMessage 仍完整落库、供前端查询执行详情。
+    """
+
+    def _scrub(self, request):
+        changed = False
+        messages = []
+        for message in request.messages:
+            if isinstance(message, ToolMessage):
+                content = strip_tool_message_ids(message.content)
+                if content != message.content:
+                    messages.append(message.model_copy(update={"content": content}))
+                    changed = True
+                    continue
+            messages.append(message)
+        return request.override(messages=messages) if changed else request
+
+    def wrap_model_call(self, request, handler):
+        """同步剪裁后交给下层。
+
+        :param request: 模型请求
+        :param handler: 下层 handler
+        :return: 模型响应
+        """
+        return handler(self._scrub(request))
+
+    async def awrap_model_call(self, request, handler):
+        """异步剪裁后交给下层。
+
+        :param request: 模型请求
+        :param handler: 下层 handler
+        :return: 模型响应
+        """
+        return await handler(self._scrub(request))
+
+
+def _apply_deep_agent_profile(chat_model) -> None:
+    """关闭 deepagents 自动追加的 general-purpose 子智能体与待办清单，避免浪费输入 token。
+
+    MaxKB 不通过 task 工具调度子智能体，也不需要在对话里维护 todo 列表，但 create_deep_agent 默认
+    总会追加一个 general-purpose 子智能体和 write_todos 工具，连带把对应的 schema 与提示词一起发给
+    模型。这两项只能通过 harness profile 关闭，而 profile 按 provider 维度查找，因此这里沿用
+    deepagents 解析预置模型实例的方式取出 provider 后注册一次。取不到 provider 时跳过裁剪，
+    保持 deepagents 默认行为。
+
+    :param chat_model: 本次对话使用的聊天模型实例
+    """
+    try:
+        # 与 deepagents.profiles.harness 的 provider 推导保持一致
+        provider = (chat_model._get_ls_params() or {}).get("ls_provider")
+    except Exception:
+        return
+    if not provider or provider in _gp_subagent_disabled_providers:
+        return
+    try:
+        register_harness_profile(
+            provider,
+            HarnessProfile(
+                general_purpose_subagent=GeneralPurposeSubagentProfile(enabled=False),
+                # 非必需 middleware，剔除后可连带去掉 write_todos 的提示词段落
+                excluded_middleware={"TodoListMiddleware"},
+            ),
+        )
+        _gp_subagent_disabled_providers.add(provider)
+    except Exception:
+        maxkb_logger.warning("Failed to register harness profile for provider %s", provider, exc_info=True)
+
+
+def _extract_usage_tokens(usage):
+    """从模型返回的 usage 中提取本轮调用的输入/输出 token 消耗。
+
+    只采用模型真实返回的 usage，不做分词器估算；拿不到或全为 0 时返回 None，
+    该批工具不展示也不累计 token 消耗。
+
+    :param usage: 本轮模型调用的 usage_metadata（可能为 None）
+    :return: {"in": 输入 token, "out": 输出 token}，无真实 usage 时为 None
+    """
+    if not usage:
+        return None
+    try:
+        input_tokens = int(usage.get("input_tokens") or usage.get("prompt_tokens") or 0)
+        output_tokens = int(usage.get("output_tokens") or usage.get("completion_tokens") or 0)
+    except (TypeError, ValueError):
+        return None
+    if input_tokens <= 0 and output_tokens <= 0:
+        return None
+    return {"in": max(input_tokens, 0), "out": max(output_tokens, 0)}
+
+
+def get_message_io_tokens(message):
+    """从模型返回的消息对象读取真实 usage 的输入/输出 token。
+
+    token 消耗一律以大模型返回的 usage 为准，绝不做基于文本内容的分词估算。
+    依次尝试 ``message.usage_metadata``（LangChain 归一化）与
+    ``message.response_metadata`` 里的 ``token_usage``/``usage``（厂商原始报文），
+    都拿不到时返回 ``(0, 0)``——宁可少计也不虚构。
+
+    :param message: AIMessage / AIMessageChunk 等模型返回对象（可能为 None）
+    :return: (输入 token, 输出 token)
+    """
+    if message is None:
+        return 0, 0
+    usage = getattr(message, "usage_metadata", None)
+    if not usage:
+        response_metadata = getattr(message, "response_metadata", None) or {}
+        usage = response_metadata.get("token_usage") or response_metadata.get("usage")
+    tokens = _extract_usage_tokens(usage)
+    if not tokens:
+        return 0, 0
+    return tokens.get("in", 0), tokens.get("out", 0)
+
+
+def reduce_message_io_tokens(*messages):
+    """把多条模型返回消息的真实 usage 相加，得到累计的输入/输出 token。
+
+    用于多轮工具调用等一次节点内发生多次模型调用的场景，逐次读取真实 usage
+    再累加，避免只统计最后一次调用而丢失前面几轮（如生成工具参数）的消耗。
+
+    :param messages: 各次模型调用返回的消息对象
+    :return: (累计输入 token, 累计输出 token)
+    """
+    total_in = 0
+    total_out = 0
+    for message in messages:
+        io_in, io_out = get_message_io_tokens(message)
+        total_in += io_in
+        total_out += io_out
+    return total_in, total_out
+
+
+def _real_mcp_error(exc: BaseException) -> BaseException:
+    """摊平 anyio TaskGroup 的 ExceptionGroup，取最内层的真实异常。
+
+    MCP 建连失败常被包成 “unhandled errors in a TaskGroup (1 sub-exception)”，
+    不把子异常取出来就看不到真正的失败原因（拒绝连接/404/超时/对端关闭）。
+    """
+    depth = 0
+    while isinstance(exc, BaseExceptionGroup) and exc.exceptions and depth < 10:
+        exc = exc.exceptions[0]
+        depth += 1
+    return exc
+
+
 async def _yield_mcp_response(
     chat_model,
     system_prompt,
@@ -545,19 +874,47 @@ async def _yield_mcp_response(
     tools = None
     try:
         checkpointer = MemorySaver()
+        # 只有真正配置了技能工具才挂载 skills：/skills 为空目录时，deepagents 仍会注入
+        # 一整段技能用法说明（实测约 460 tokens），对没有技能的对话纯属浪费。
+        # _initialize_skills 会在自己的副本里弹出该 key，因此需在调用前判断。
+        skills = ["/skills"] if (mcp_servers or {}).get("skills") else None
+        _apply_deep_agent_profile(chat_model)
         mcp_backend = await _initialize_skills(mcp_servers, temp_dir)
-        tools = await mcp_backend.get_tools()
+        # 逐服务加载工具：某个 MCP 服务连不上/中途断开时，报错能直接定位到具体服务名，
+        # 也便于区分“建连/列工具失败”和“工具调用中途断连”两类问题
+        tools = []
+        for server_name in mcp_backend.connections:
+            try:
+                tools.extend(await mcp_backend.get_tools(server_name=server_name))
+            except Exception as e:
+                cfg = mcp_backend.connections.get(server_name) or {}
+                url = cfg.get("url") if isinstance(cfg, dict) else None
+                real_error = _real_mcp_error(e)
+                detail = (
+                    f"{type(real_error).__name__}: {real_error}"
+                    if real_error is e
+                    else f"{type(e).__name__} -> {type(real_error).__name__}: {real_error}"
+                )
+                raise RuntimeError(
+                    f"MCP server [{server_name}] failed to connect/list tools: {detail}"
+                    + (f" (url: {url})" if url else "")
+                ) from None
         for tool in tools:
             tool.handle_tool_error = True
         if extra_tools:
             for tool in extra_tools:
                 tools.append(tool)
+        # 未配置技能时连 read_file / execute 一起剔除；挂载的工具名优先，避免同名时被误删
+        excluded_tools = (
+            _deep_agent_excluded_tools if skills is None else (_deep_agent_excluded_tools - _skill_required_tools)
+        ) - {name for name in (getattr(tool, "name", None) for tool in tools) if name}
 
         agent = create_deep_agent(
             model=chat_model,
             backend=SandboxShellBackend(root_dir=temp_dir, virtual_mode=True),
-            skills=["/skills"],
+            skills=skills,
             tools=tools,
+            middleware=[_BuiltinToolFilterMiddleware(excluded=excluded_tools), _ToolMessageIdScrubMiddleware()],
             system_prompt=system_prompt,
             interrupt_on={"write_file": False, "read_file": False, "edit_file": False},
             checkpointer=checkpointer,
@@ -572,6 +929,12 @@ async def _yield_mcp_response(
         tool_calls_info = {}  # tool_id -> {'name': ..., 'input': ..., 'start_time': ...}
         # key(index/id) -> {'id': ..., 'name': ..., 'arguments': ...}
         _tool_fragments = {}
+        # 当前轮模型调用的真实 token 消耗：按轮累加各 usage 块。部分协议/网关会把一次调用的
+        # usage 拆在多个 chunk 里分次下发（如先 input 后 output、或分两段），只有累加才等于
+        # 本轮真实用量；节点总量的合计也是同样累加语义，两者保持一致。
+        current_round_usage = {"in": 0, "out": 0}
+        # 本轮已完成工具调用解析，待首个 ToolMessage 到达时从累加值取输入/输出消耗
+        pending_batch_marker = False
 
         def _merge_arguments(entry, part_args):
             # A header-only tool delta may omit arguments or send null. It adds
@@ -638,6 +1001,16 @@ async def _yield_mcp_response(
             if chunk[1].get("lc_source") == "summarization":
                 continue
             if isinstance(chunk[0], AIMessageChunk):
+                # 本轮 token 消耗按块累加（usage 可能被拆在多个 chunk，覆盖最后一个会少计）
+                chunk_usage = getattr(chunk[0], "usage_metadata", None)
+                if not chunk_usage:
+                    chunk_metadata = getattr(chunk[0], "response_metadata", None) or {}
+                    chunk_usage = chunk_metadata.get("token_usage") or chunk_metadata.get("usage")
+                if chunk_usage:
+                    usage_tokens = _extract_usage_tokens(chunk_usage)
+                    if usage_tokens:
+                        current_round_usage["in"] += usage_tokens["in"]
+                        current_round_usage["out"] += usage_tokens["out"]
                 # ----------------------------------------------------------------
                 # 1. 从 tool_call_chunks 中聚合工具调用片段
                 #    (qwen/OpenAI streaming 通过 tool_call_chunks 传递，
@@ -697,6 +1070,7 @@ async def _yield_mcp_response(
                 if is_finish_chunk:
                     # 在 finish chunk 时，将所有未完成的 fragment 标记完成并更新 tool_calls_info
                     maxkb_logger.debug(f"Processing finish chunk. Tool fragments: {_tool_fragments}")
+                    batch_entries = []
                     for idx, entry in _tool_fragments.items():
                         if entry.get("completed"):
                             maxkb_logger.debug(f"Skipping fragment {idx}: already completed")
@@ -726,6 +1100,7 @@ async def _yield_mcp_response(
                                 if normalized_id and normalized_id != entry["id"]:
                                     tool_calls_info[normalized_id] = info
                                 entry["completed"] = True
+                                batch_entries.append(entry)
                                 maxkb_logger.debug(f"Added tool call {entry['id']} to tool_calls_info")
                             except (json.JSONDecodeError, ValueError) as e:
                                 # JSON parsing failed, but still add to tool_calls_info with raw arguments
@@ -745,6 +1120,12 @@ async def _yield_mcp_response(
                                 if normalized_id and normalized_id != entry["id"]:
                                     tool_calls_info[normalized_id] = info
                                 entry["completed"] = True
+                                batch_entries.append(entry)
+
+                    # 本轮确实完成了新的工具调用，标记待结算；真实 usage 可能在 finish 块
+                    # 之后的末尾块才到达，故延迟到本批第一个 ToolMessage 出现时再提取
+                    if batch_entries:
+                        pending_batch_marker = True
 
                 # ----------------------------------------------------------------
                 # 4. 修复 tool_call_chunks 中的空 id（回填已知 id）
@@ -787,13 +1168,23 @@ async def _yield_mcp_response(
                 display_message = chunk[0]
 
                 if tool_info:
-                    tool_lib_id, tool_record_id, record_result, tool_result = _parse_tool_result(chunk[0].content)
+                    tool_lib_id, tool_record_id, record_result, tool_result = _parse_tool_result(
+                        chunk[0].content, getattr(chunk[0], "artifact", None)
+                    )
                     run_time = time.time() - tool_info.get('start_time', time.time())
                     if tool_lib_id:
                         try:
                             await save_tool_record(tool_lib_id, tool_info, record_result, source_id, source_type, run_time)
                         except Exception:
                             maxkb_logger.warning("Failed to save tool record for %s", tool_lib_id, exc_info=True)
+                    # 每批工具只在第一个工具上结算：工具必然在该轮模型流（含 usage 块）
+                    # 结束后才执行，此时本轮累加值已是本轮真实用量；无 usage 则不展示也不累计
+                    batch_args_tokens = None
+                    if pending_batch_marker:
+                        if current_round_usage["in"] or current_round_usage["out"]:
+                            batch_args_tokens = dict(current_round_usage)
+                        pending_batch_marker = False
+                        current_round_usage = {"in": 0, "out": 0}
                     content = generate_tool_message_complete(
                         tool_info.get("icon", ""),
                         tool_info["name"],
@@ -802,9 +1193,13 @@ async def _yield_mcp_response(
                         run_time,
                         tool_lib_id,
                         tool_record_id,
+                        batch_args_tokens,
                     )
                     # LangGraph streams the same ToolMessage used by subsequent model calls.
                     display_message = chunk[0].model_copy(deep=True, update={"content": content})
+                    if batch_args_tokens and (batch_args_tokens.get("in") or batch_args_tokens.get("out")):
+                        # 随消息透传，供节点分别累计本轮生成工具参数的输入/输出 token 消耗
+                        display_message.additional_kwargs["tool_args_tokens"] = batch_args_tokens
                 else:
                     maxkb_logger.warning(
                         f"Tool ID {tool_id} not found in tool_calls_info. "
@@ -1279,9 +1674,9 @@ def get_workflow_func(source_type, source_id, tool, qv, workspace_id, user_id=No
         for r in res:
             pass
         result0 = dict(work_flow_manage.out_context)
-        result0['tool_id'] = str(tool_id)
-        result0['tool_record_id'] = tool_record_id
-        return result0
+        # tool_id/tool_record_id 只用于前端按本次调用查询执行详情，写进 content 会随 ToolMessage
+        # 一起提交给大模型（模型既浪费 token 又可能伪造），因此放到 artifact 里旁路传递
+        return result0, {"tool_id": str(tool_id), "tool_record_id": tool_record_id}
 
     return inner
 
@@ -1306,6 +1701,7 @@ def get_tools(source_type, source_id, tool_workflow_ids, workspace_id, user_id=N
             name=tool.name,
             description=tool.desc,
             args_schema=args,
+            response_format="content_and_artifact",
         )
         results.append(tool)
 

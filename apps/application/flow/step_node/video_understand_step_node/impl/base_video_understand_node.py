@@ -11,17 +11,16 @@ from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, AI
 
 from application.flow.i_step_node import NodeResult, INode
 from application.flow.step_node.video_understand_step_node.i_video_understand_node import IVideoUnderstandNode
-from application.flow.tools import Reasoning
+from application.flow.tools import Reasoning, get_message_io_tokens
 from common.utils.common import normalize_uuid
 from knowledge.models import File
 from models_provider.tools import get_model_instance_by_model_workspace_id
 
 
 def _write_context(node_variable: Dict, workflow_variable: Dict, node: INode, workflow, answer: str,
-                   reasoning_content: str):
-    chat_model = node._token_count_model
-    message_tokens = node_variable['usage_metadata']['output_tokens'] if 'usage_metadata' in node_variable else 0
-    answer_tokens = chat_model.get_num_tokens(answer)
+                   reasoning_content: str, io_tokens: tuple = None):
+    # 只从大模型返回的真实 usage 取输入/输出 token，不做内容分词估算；拿不到则为 0
+    message_tokens, answer_tokens = io_tokens or (0, 0)
     node.context['message_tokens'] = message_tokens
     node.context['answer_tokens'] = answer_tokens
     node.context['answer'] = answer
@@ -50,10 +49,18 @@ def write_context_stream(node_variable: Dict, workflow_variable: Dict, node: INo
     reasoning = Reasoning(model_setting.get('reasoning_content_start', '<think>'),
                           model_setting.get('reasoning_content_end', '</think>'))
     response_reasoning_content = False
+    # 节点总量：累加流中每一个块的真实 usage。部分协议/网关会把一次调用的 usage 拆在多个块里
+    # 分次下发（如先 input 后 output），只取最后一个非空块会漏计，逐个累加才等于真实用量。
+    total_in = 0
+    total_out = 0
 
     for chunk in response:
         if workflow.is_the_task_interrupted():
             break
+
+        chunk_in, chunk_out = get_message_io_tokens(chunk)
+        total_in += chunk_in
+        total_out += chunk_out
 
         # 处理 reasoning content
         reasoning_chunk = reasoning.get_reasoning_content(chunk)
@@ -91,7 +98,7 @@ def write_context_stream(node_variable: Dict, workflow_variable: Dict, node: INo
     yield {'content': reasoning_chunk.get('content'),
            'reasoning_content': reasoning_content_chunk if model_setting.get('reasoning_content_enable',
                                                                              False) else ''}
-    _write_context(node_variable, workflow_variable, node, workflow, answer, reasoning_content)
+    _write_context(node_variable, workflow_variable, node, workflow, answer, reasoning_content, (total_in, total_out))
 
 
 def write_context(node_variable: Dict, workflow_variable: Dict, node: INode, workflow):
@@ -116,7 +123,9 @@ def write_context(node_variable: Dict, workflow_variable: Dict, node: INode, wor
     else:
         reasoning_content = (reasoning_result.get('reasoning_content') or '') + (
                 reasoning_result_end.get('reasoning_content') or '')
-    _write_context(node_variable, workflow_variable, node, workflow, content, reasoning_content)
+    # 非流式单次调用，直接读取响应对象的真实 usage
+    _write_context(node_variable, workflow_variable, node, workflow, content, reasoning_content,
+                   get_message_io_tokens(response))
 
 
 def get_file_map(file_id_list):

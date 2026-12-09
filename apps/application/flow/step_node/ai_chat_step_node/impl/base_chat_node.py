@@ -16,6 +16,7 @@ from imghdr import what
 from typing import Dict, List
 
 from common.exception.app_exception import AppApiException
+from common.utils.common import strip_tool_calls_render_meta
 from common.utils.rsa_util import rsa_long_decrypt
 from common.utils.shared_resource_auth import filter_authorized_ids, get_runtime_user_id
 from common.utils.tool_code import ToolExecutor
@@ -23,7 +24,7 @@ from django.db import connection
 from django.db.models import QuerySet
 from django.utils.translation import gettext as _
 from knowledge.models import File
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from models_provider.models import Model
 from models_provider.tools import get_model_credential, get_model_instance_by_model_workspace_id
 from tools.models import Tool, ToolType
@@ -31,18 +32,28 @@ from tools.models import Tool, ToolType
 from application.flow.common import WorkflowMode
 from application.flow.i_step_node import INode, NodeResult
 from application.flow.step_node.ai_chat_step_node.i_chat_node import IChatNode
-from application.flow.tools import Reasoning, get_tools, mcp_response_generator
+from application.flow.tools import Reasoning, get_tools, mcp_response_generator, get_message_io_tokens
 from application.models import Application, ApplicationAccessToken, ApplicationApiKey
 
 
 def _write_context(
-    node_variable: Dict, workflow_variable: Dict, node: INode, workflow, answer: str, reasoning_content: str
+    node_variable: Dict,
+    workflow_variable: Dict,
+    node: INode,
+    workflow,
+    answer: str,
+    reasoning_content: str,
+    io_tokens: tuple = None,
+    tool_args_tokens: Dict = None,
 ):
-    chat_model = node._token_count_model
-    message_tokens = chat_model.get_num_tokens_from_messages(node_variable.get("message_list"))
-    answer_tokens = chat_model.get_num_tokens(answer)
+    # io_tokens 已是本节点所有大模型调用（含多轮工具参数生成）真实 usage 的累加值，直接写入，不再叠加。
+    message_tokens, answer_tokens = io_tokens or (0, 0)
     node.context["message_tokens"] = message_tokens
     node.context["answer_tokens"] = answer_tokens
+    tool_args_tokens = tool_args_tokens or {"in": 0, "out": 0}
+    # tool_args_tokens 仅用于前端执行详情展示；节点总量已通过累加各轮 AIMessage usage 包含这些调用，不再叠加。
+    if (tool_args_tokens.get("in", 0) or 0) or (tool_args_tokens.get("out", 0) or 0):
+        node.context["tool_args_tokens"] = tool_args_tokens
     node.context["answer"] = answer
     node.context["question"] = node_variable["question"]
     node.context["run_time"] = time.time() - node.context["start_time"]
@@ -70,10 +81,26 @@ def write_context_stream(node_variable: Dict, workflow_variable: Dict, node: INo
         model_setting.get("reasoning_content_start", "<think>"), model_setting.get("reasoning_content_end", "</think>")
     )
     response_reasoning_content = False
+    # 仅用于前端展示的每批工具参数 token（从 ToolMessage 透传累计，不参与节点总量计算）
+    tool_args_tokens = {"in": 0, "out": 0}
+    # 节点总量：累加流中每一个 AIMessage 的真实 usage。多轮工具调用时，每次模型调用（含生成工具
+    # 参数那一轮）都会在响应流末尾带一个 usage 尾块，逐个累加即为全部调用之和；不依赖
+    # ToolMessage 透传，因此 mcp_output_enable 开关、tool_id 匹配失败等都不会造成丢失。
+    total_in = 0
+    total_out = 0
 
     for chunk in response:
         if workflow.is_the_task_interrupted():
             break
+        if isinstance(chunk, AIMessage):
+            chunk_in, chunk_out = get_message_io_tokens(chunk)
+            total_in += chunk_in
+            total_out += chunk_out
+        elif isinstance(chunk, ToolMessage) and chunk.additional_kwargs.get("tool_args_tokens"):
+            # 仅累计到 tool_args_tokens 供前端展示，节点总量已在上面按 AIMessage 累加
+            batch_tokens = chunk.additional_kwargs["tool_args_tokens"]
+            tool_args_tokens["in"] += batch_tokens.get("in", 0) or 0
+            tool_args_tokens["out"] += batch_tokens.get("out", 0) or 0
         reasoning_chunk = reasoning.get_reasoning_content(chunk)
         content_chunk = reasoning_chunk.get("content")
         if "reasoning_content" in chunk.additional_kwargs:
@@ -103,7 +130,9 @@ def write_context_stream(node_variable: Dict, workflow_variable: Dict, node: INo
     }
     answer = "".join(answer_chunks)
     reasoning_content = "".join(reasoning_content_chunks)
-    _write_context(node_variable, workflow_variable, node, workflow, answer, reasoning_content)
+    _write_context(
+        node_variable, workflow_variable, node, workflow, answer, reasoning_content, (total_in, total_out), tool_args_tokens
+    )
 
 
 def write_context(node_variable: Dict, workflow_variable: Dict, node: INode, workflow):
@@ -130,7 +159,10 @@ def write_context(node_variable: Dict, workflow_variable: Dict, node: INode, wor
         reasoning_content = (reasoning_result.get("reasoning_content") or "") + (
             reasoning_result_end.get("reasoning_content") or ""
         )
-    _write_context(node_variable, workflow_variable, node, workflow, content, reasoning_content)
+    # 非流式单次调用，直接读取响应对象的真实 usage
+    _write_context(
+        node_variable, workflow_variable, node, workflow, content, reasoning_content, get_message_io_tokens(response)
+    )
 
 
 CHAT_FILE_LIST_FIELDS = ("image_list", "document_list", "audio_list", "video_list", "other_list")
@@ -149,7 +181,9 @@ def get_node_message(chat_record, runtime_node_id):
     node_details = chat_record.get_node_details_runtime_node_id(runtime_node_id)
     if node_details is None:
         return []
-    return [HumanMessage(node_details.get("question")), AIMessage(node_details.get("answer"))]
+    # 节点答案同样带工具卡片渲染块，提交给大模型前只保留工具名与输入输出
+    return [HumanMessage(node_details.get("question")),
+            AIMessage(strip_tool_calls_render_meta(node_details.get("answer")))]
 
 
 def get_workflow_message(chat_record):

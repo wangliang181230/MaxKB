@@ -17,6 +17,7 @@ from langchain_core.messages import HumanMessage, AIMessage
 from application.models import Application
 from common.encoder.encoder import SystemEncoder
 from common.mixins.app_model_mixin import AppModelMixin
+from common.utils.common import strip_tool_calls_render_meta
 from users.models import User
 
 
@@ -128,7 +129,8 @@ class ChatRecord(AppModelMixin):
         if answer_text is None or len(str(answer_text).strip()) == 0:
             answer_text = _(
                 'Sorry, no relevant content was found. Please re-describe your problem or provide more information. ')
-        return AIMessage(content=answer_text)
+        # 历史答案只作为模型输入：工具卡片里供渲染和查执行详情用的元数据不提交给大模型
+        return AIMessage(content=strip_tool_calls_render_meta(answer_text))
 
     def get_node_details_runtime_node_id(self, runtime_node_id):
         return self.details.get(runtime_node_id, None)
