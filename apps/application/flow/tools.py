@@ -58,7 +58,6 @@ from langchain_core.tools import StructuredTool
 from langchain_core.utils._merge import merge_lists as _original_merge_lists
 from langgraph.checkpoint.memory import MemorySaver
 from maxkb.const import CONFIG
-from pydantic import Field, create_model
 from tools.models import Tool, ToolRecord, ToolScope, ToolType, ToolWorkflowVersion
 
 from application.flow.backend.sandbox_mcp import SandboxMCPBackend
@@ -1605,10 +1604,6 @@ def get_child_tool_id_list(work_flow, response):
     return response
 
 
-def build_schema(fields: dict):
-    return create_model("dynamicSchema", **fields)
-
-
 def get_type(_type: str):
     if _type == "float":
         return float
@@ -1625,21 +1620,61 @@ def get_type(_type: str):
     return object
 
 
+# 参数维护界面只有基础类型，数组元素类型未知，不如直接产出干净的 JSON Schema：
+# 经 pydantic 动态建模会给可选参数额外注入 default=null、给裸 list 注入 items={} 等冗余属性，
+# 这些既浪费 token 又可能误导大模型（StructuredTool 支持 dict 形式的 args_schema）
+_json_schema_type_map = {
+    "float": "number",
+    "string": "string",
+    "int": "integer",
+    "dict": "object",
+    "array": "array",
+    "boolean": "boolean",
+}
+
+
+def get_field_description(field):
+    """取工具维护的参数描述：优先 desc，其次 TooltipLabel(label.attrs.tooltip)；实际数据很多工具把参数说明填在「名称」(label) 里，desc 为空时用 label 文本兜底。"""
+    desc = field.get("desc")
+    if desc:
+        return desc
+    label = field.get("label")
+    if isinstance(label, dict):
+        tooltip = (label.get("attrs") or {}).get("tooltip")
+        if tooltip:
+            return tooltip
+        label = label.get("label")
+    if isinstance(label, str) and label.strip():
+        return label
+    return None
+
+
 def get_workflow_args(tool, qv):
     for node in qv.work_flow.get("nodes"):
         if node.get("type") == "tool-base-node":
-            input_field_list = node.get("properties").get("user_input_field_list")
-            return build_schema(
-                {
-                    field.get("field"): (
-                        get_type(field.get("type")),
-                        Field(..., required=True, description=field.get("desc")) if field.get("is_required") else Field(default=None, required=False, description=field.get("desc"))
-                    )
-                    for field in input_field_list
-                }
-            )
+            input_field_list = node.get("properties").get("user_input_field_list") or []
+            properties = {}
+            required = []
+            for field in input_field_list:
+                field_name = field.get("field")
+                if not field_name:
+                    continue
+                schema = {}
+                json_type = _json_schema_type_map.get(field.get("type"))
+                if json_type:
+                    schema["type"] = json_type
+                description = get_field_description(field)
+                if description:
+                    schema["description"] = description
+                properties[field_name] = schema
+                if field.get("is_required") or field.get("required"):
+                    required.append(field_name)
+            args_schema = {"type": "object", "properties": properties}
+            if required:
+                args_schema["required"] = required
+            return args_schema
 
-    return build_schema({})
+    return {"type": "object", "properties": {}}
 
 
 def get_workflow_func(source_type, source_id, tool, qv, workspace_id, user_id=None):

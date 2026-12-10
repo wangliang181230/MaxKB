@@ -4,6 +4,7 @@ import base64
 import getpass
 import gzip
 import json
+import keyword
 import os
 try:
     import pwd
@@ -30,6 +31,33 @@ from common.mcp.config import InternalMCPConfig, validate_mcp_servers
 from common.utils.logger import maxkb_logger
 
 IS_WINDOWS = sys.platform.startswith('win')
+
+# 包装无代码注解的入参时用于补齐 schema type 的映射：input_field_list 维护类型 -> Python 注解。
+# 注意不能回退成 Any：FastMCP 对无注解参数隐式按 str 处理，换成 Any 会让 schema 丢掉 type。
+_PARAM_TYPE_TO_PY = {
+    "string": "str",
+    "int": "int",
+    "float": "float",
+    "boolean": "bool",
+    "dict": "dict",
+    "array": "list",
+}
+
+
+def _is_valid_function_name(name):
+    """工具名称能否作为生成代码里的函数名（也是提交给大模型的 function name）。
+
+    需为 ASCII、合法且非关键字的 Python 标识符、长度 <= 64；这些条件同时也是 LLM
+    function 名称要求（^[a-zA-Z0-9_-]{1,64}$）的合法子集（标识符不含 '-' 等字符）。
+    """
+    return (
+        bool(name)
+        and len(name) <= 64
+        and name.isascii()
+        and name.isidentifier()
+        and not keyword.iskeyword(name)
+    )
+
 
 # Windows 子进程必须保留的环境变量。缺 SYSTEMROOT 时 Winsock 初始化会失败（WinError 10106），
 # 以 stdio 拉起的内部 MCP 子进程会在 import asyncio 时退出，表现为连接被关闭。
@@ -204,7 +232,7 @@ sys.stdout.flush()
             return result.get("data")
         raise Exception(result.get("msg") + (f"\n{subprocess_result.stderr}" if subprocess_result.stderr else ""))
 
-    def _generate_mcp_server_code(self, _code, params, name=None, description=None, tool_id=None):
+    def _generate_mcp_server_code(self, _code, params, name=None, description=None, tool_id=None, param_desc=None):
         # 解析代码,提取导入语句和函数定义
         try:
             tree = ast.parse(_code)
@@ -213,13 +241,23 @@ sys.stdout.flush()
         imports = []
         functions = []
         other_code = []
+        # 工具入口只认脚本里最后一个非下划线函数（与 exec_code 里 locals_v.popitem() 取最后定义函数的
+        # 语义一致）；其余公开函数都是内部辅助函数，原样保留但不注册为 MCP tool，避免多出一个工具。
+        tool_entry_name = None
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and not node.name.startswith("_"):
+                tool_entry_name = node.name
         for node in tree.body:
             if isinstance(node, ast.Import) or isinstance(node, ast.ImportFrom):
                 imports.append(ast.unparse(node))
             elif isinstance(node, ast.FunctionDef):
-                if node.name.startswith("_"):
+                if node.name.startswith("_") or node.name != tool_entry_name:
                     other_code.append(ast.unparse(node))
                     continue
+                # 普通工具名称优先作为提交给大模型的工具名（function name）：只有当工具名称本身
+                # 符合函数命名要求时，才把脚本里入口函数的名字替换成它，否则保留原函数名。
+                if _is_valid_function_name(name):
+                    node.name = name
                 # Initialization values stay in the server-side body, never in the model's signature.
                 positional = node.args.posonlyargs + node.args.args
                 defaults = dict(zip(
@@ -295,6 +333,14 @@ sys.stdout.flush()
                 for arg in node.args.args:
                     if not _is_safe_annotation(arg.annotation):
                         arg.annotation = ast.Name(id="Any", ctx=ast.Load())
+                # 把工具入参列表里维护的参数描述注入 MCP schema（Annotated + Field），
+                # 否则大模型看到的参数全部没有 description；顺带裁剪掉 pydantic 自动生成的
+                # default/空 items 冗余属性（可选语义由 required 表达，不需要 default）
+                if param_desc:
+                    for arg in node.args.posonlyargs + node.args.args + node.args.kwonlyargs:
+                        if arg.arg in param_desc:
+                            param_info = param_desc.get(arg.arg) or {}
+                            self._wrap_annotated_with_field(arg, param_info.get("desc"), param_info.get("type"))
                 # 修改返回类型注解为 Result
                 node.returns = ast.Name(id="Result", ctx=ast.Load())
 
@@ -334,16 +380,22 @@ sys.stdout.flush()
                 node = transformer.visit(node)
                 ast.fix_missing_locations(node)
                 func_code = ast.unparse(node)
-                # 有些模型不支持name是中文,例如: deepseek, 其他模型未知
-                escaped_desc = (name + " " + description).replace("\n", " ").replace("'", " ")
+                # 工具名已由 function.name 承载，description 只保留工具维护的描述，不再重复拼接 name
+                escaped_desc = (description or name or "").replace("\n", " ").replace("'", " ")
                 functions.append(f"@mcp.tool(description='{escaped_desc}')\n{func_code}\n")
             else:
                 other_code.append(ast.unparse(node))
         # 构建完整的 MCP 服务器代码
         code_parts = ["from mcp.server.fastmcp import FastMCP"]
         code_parts.extend(imports)
-        code_parts.append(f"\nfrom pydantic import BaseModel")
-        code_parts.append(f"\nfrom typing import Any")
+        code_parts.append(f"\nfrom pydantic import BaseModel, Field")
+        code_parts.append(f"\nfrom typing import Annotated, Any")
+        code_parts.append(
+            "\ndef _trim_param_schema(schema):\n"
+            "    schema.pop('default', None)\n"
+            "    schema.pop('items', None)\n"
+            "    schema.pop('additionalProperties', None)\n"
+        )
         code_parts.append(f"\nclass Result(BaseModel):")
         code_parts.append(f"\n\tresult: Any")
         code_parts.append(f"\n\ttool_id: str\n")
@@ -353,8 +405,48 @@ sys.stdout.flush()
         code_parts.append('\nmcp.run(transport="stdio")\n')
         return "\n".join(code_parts)
 
-    def generate_mcp_server_code(self, code_str, params, name, description, tool_id):
-        code = self._generate_mcp_server_code(code_str, params, name, description, tool_id)
+    @staticmethod
+    def _wrap_annotated_with_field(arg, desc=None, field_type=None):
+        """包装为 Annotated[类型, Field(description=..., json_schema_extra=裁剪函数)]。
+
+        参数已有代码注解时保留原注解；无注解时按入参列表维护的类型补齐（映射不到回退 str，
+        与 FastMCP 对无注解参数的隐式行为一致），否则 schema 会丢掉 type。
+        """
+        if arg.annotation is not None:
+            base = arg.annotation
+        else:
+            base = ast.Name(id=_PARAM_TYPE_TO_PY.get(field_type, "str"), ctx=ast.Load())
+        keywords = []
+        if desc:
+            keywords.append(ast.keyword(arg="description", value=ast.Constant(value=desc)))
+        keywords.append(ast.keyword(arg="json_schema_extra", value=ast.Name(id="_trim_param_schema", ctx=ast.Load())))
+        field_call = ast.Call(func=ast.Name(id="Field", ctx=ast.Load()), args=[], keywords=keywords)
+        arg.annotation = ast.Subscript(
+            value=ast.Name(id="Annotated", ctx=ast.Load()),
+            slice=ast.Tuple(elts=[base, field_call], ctx=ast.Load()),
+            ctx=ast.Load(),
+        )
+
+    @staticmethod
+    def _get_param_desc_map(tool):
+        """工具 input_field_list 维护的 参数名 -> {desc, type}，用于注入生成代码的函数签名。"""
+        input_field_list = getattr(tool, "input_field_list", None) or []
+        if isinstance(input_field_list, str):
+            try:
+                input_field_list = json.loads(input_field_list)
+            except (ValueError, TypeError):
+                input_field_list = []
+        result = {}
+        for field in input_field_list:
+            if not isinstance(field, dict):
+                continue
+            param_name = field.get("name") or field.get("field")
+            if param_name:
+                result[param_name] = {"desc": field.get("desc") or "", "type": field.get("type")}
+        return result
+
+    def generate_mcp_server_code(self, code_str, params, name, description, tool_id, param_desc=None):
+        code = self._generate_mcp_server_code(code_str, params, name, description, tool_id, param_desc)
         set_run_user = (
             f"os.setgid({pwd.getpwnam(_run_user).pw_gid});os.setuid({pwd.getpwnam(_run_user).pw_uid});"
             if _enable_sandbox and pwd
@@ -374,7 +466,9 @@ exec({dedent(code)!a})
 """
 
     def get_tool_mcp_config(self, tool, params):
-        _code = self.generate_mcp_server_code(tool.code, params, tool.name, tool.desc, str(tool.id))
+        _code = self.generate_mcp_server_code(
+            tool.code, params, tool.name, tool.desc, str(tool.id), self._get_param_desc_map(tool)
+        )
         maxkb_logger.debug("Generating MCP configuration for tool %s", tool.id)
         compressed_and_base64_encoded_code_str = base64.b64encode(gzip.compress(_code.encode())).decode()
         if IS_WINDOWS:
