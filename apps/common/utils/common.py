@@ -199,42 +199,6 @@ def markdown_to_plain_text(md: str) -> str:
     return text
 
 
-# 工具调用卡片：落库与前端展示需要 icon/tool_id/tool_record_id/run_time/args_tokens 等元数据
-# （执行详情查询依赖 tool_id+tool_record_id），但这些对模型无意义且 id 有被伪造的风险，
-# 因此提交给大模型前按白名单只保留工具名与输入输出，并把 title 改名为 tool_name，
-# 避免模型把它当成一个不知名的标题；tool_name 也在白名单里，使本函数可幂等执行
-_TOOL_CALLS_RENDER_PATTERN = re.compile(r"<tool_calls_render>(.*?)</tool_calls_render>", re.DOTALL)
-_TOOL_CALLS_RENDER_MODEL_FIELDS = {"title": "tool_name", "content": "content"}
-
-
-def strip_tool_calls_render_meta(text):
-    """把回答里的工具卡片裁剪成提交给大模型所需的字段。
-
-    :param text: 待提交的文本，非字符串或无工具卡片时原样返回
-    :return: 卡片仅剩 tool_name 与 content 的文本
-    """
-    if not isinstance(text, str) or "<tool_calls_render>" not in text:
-        return text
-
-    def to_model_card(match):
-        try:
-            card = json.loads(match.group(1))
-        except (TypeError, ValueError):
-            return match.group(0)
-        if not isinstance(card, dict):
-            return match.group(0)
-        model_card = {
-            new_key: card[old_key]
-            for old_key, new_key in _TOOL_CALLS_RENDER_MODEL_FIELDS.items()
-            if old_key in card
-        }
-        if not model_card:
-            return ""
-        return f"<tool_calls_render>{json.dumps(model_card, ensure_ascii=False)}</tool_calls_render>"
-
-    return _TOOL_CALLS_RENDER_PATTERN.sub(to_model_card, text)
-
-
 def get_file_content(path):
     with open(path, "r", encoding="utf-8") as file:
         content = file.read()

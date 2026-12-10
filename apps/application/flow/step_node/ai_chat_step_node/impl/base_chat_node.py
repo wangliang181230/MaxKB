@@ -16,7 +16,6 @@ from imghdr import what
 from typing import Dict, List
 
 from common.exception.app_exception import AppApiException
-from common.utils.common import strip_tool_calls_render_meta
 from common.utils.rsa_util import rsa_long_decrypt
 from common.utils.shared_resource_auth import filter_authorized_ids, get_runtime_user_id
 from common.utils.tool_code import ToolExecutor
@@ -32,7 +31,7 @@ from tools.models import Tool, ToolType
 from application.flow.common import WorkflowMode
 from application.flow.i_step_node import INode, NodeResult
 from application.flow.step_node.ai_chat_step_node.i_chat_node import IChatNode
-from application.flow.tools import Reasoning, get_tools, mcp_response_generator, get_message_io_tokens
+from application.flow.tools import Reasoning, get_tools, mcp_response_generator, get_message_io_tokens, expand_tool_calls_history
 from application.models import Application, ApplicationAccessToken, ApplicationApiKey
 
 
@@ -181,13 +180,17 @@ def get_node_message(chat_record, runtime_node_id):
     node_details = chat_record.get_node_details_runtime_node_id(runtime_node_id)
     if node_details is None:
         return []
-    # 节点答案同样带工具卡片渲染块，提交给大模型前只保留工具名与输入输出
+    # 节点答案同样带工具卡片渲染块：展开成 assistant(tool_calls)+tool 标准序列再提交给大模型
     return [HumanMessage(node_details.get("question")),
-            AIMessage(strip_tool_calls_render_meta(node_details.get("answer")))]
+            *expand_tool_calls_history(node_details.get("answer"))]
 
 
 def get_workflow_message(chat_record):
-    return [chat_record.get_human_message(), chat_record.get_ai_message()]
+    answer_text = chat_record.answer_text
+    # 空答案沿用原有默认提示（含国际化），不做卡片展开
+    if answer_text is None or len(str(answer_text).strip()) == 0:
+        return [chat_record.get_human_message(), chat_record.get_ai_message()]
+    return [chat_record.get_human_message(), *expand_tool_calls_history(answer_text)]
 
 
 def get_message(chat_record, dialogue_type, runtime_node_id):

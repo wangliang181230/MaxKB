@@ -53,7 +53,7 @@ from django.http import StreamingHttpResponse
 from django.utils.translation import gettext_lazy as _
 from knowledge.models import File
 from knowledge.models.knowledge_action import State
-from langchain_core.messages import AIMessageChunk, BaseMessage, BaseMessageChunk, ToolMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, BaseMessageChunk, ToolMessage
 from langchain_core.tools import StructuredTool
 from langchain_core.utils._merge import merge_lists as _original_merge_lists
 from langgraph.checkpoint.memory import MemorySaver
@@ -339,7 +339,8 @@ def to_stream_response_simple(stream_event):
 
 
 def generate_tool_message_complete(
-    icon, name, input_content, output_content, run_time, tool_id=None, tool_record_id=None, args_tokens=None
+    icon, name, input_content, output_content, run_time, tool_id=None, tool_record_id=None, args_tokens=None,
+    tool_call_id=None,
 ):
     """生成包含输入和输出的工具消息模版"""
     # 确保输入内容是字符串，如果不是则尝试转换为 JSON 字符串
@@ -359,10 +360,152 @@ def generate_tool_message_complete(
         content["tool_id"] = tool_id
     if tool_record_id:
         content["tool_record_id"] = tool_record_id
+    if tool_call_id:
+        # 大模型分配的工具调用 id：下次对话把历史卡片还原成 assistant.tool_calls + tool 消息时需要它把
+        # 两者对应起来（历史遗留数据没有此字段时，还原阶段再随机生成）
+        content["tool_call_id"] = tool_call_id
     if args_tokens and (args_tokens.get("in") or args_tokens.get("out")):
         # 本批工具调用参数消耗的输入/输出 token，仅写入每批第一个工具，展示在标题右边
         content["args_tokens"] = args_tokens
     return f"<tool_calls_render>{json.dumps(content, ensure_ascii=False)}</tool_calls_render>"
+
+
+# 历史答案里的工具卡片：直接以 <tool_calls_render> 文本形式塞进 content 提交给大模型时，部分模型会
+# 模仿这个格式去“写”工具调用而不是生成真正的 function call。这里把它还原成标准 OpenAI 多消息序列
+# （assistant.tool_calls + role=tool），模型对这种格式有训练，不会误模仿。
+_TOOL_CALLS_RENDER_RE = re.compile(r"<tool_calls_render>(.*?)</tool_calls_render>", re.DOTALL)
+
+
+def _random_tool_call_id():
+    """历史遗留数据没有存 tool_call_id 时随机生成一个，格式 call_r_{16位十六进制}。"""
+    return "call_r_" + os.urandom(8).hex()
+
+
+def _parse_tool_calls_render_card(raw):
+    """把单个卡片 JSON 解析为 (tool_call_id, name, arguments, output)。
+
+    只要数据不是预期格式（非法 JSON、非 dict、无合法工具名、arguments 不是合法 JSON
+    等）就返回 None，由调用方降级为普通文本放回 content，避免拼出非法 tool_calls 导致提交报错。
+    """
+    try:
+        card = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(card, dict):
+        return None
+    inner = card.get("content") if isinstance(card.get("content"), dict) else {}
+    name = card.get("title") or card.get("tool_name")
+    # 工具名必须是非空字符串，否则不是合法的 function 定义
+    if not isinstance(name, str) or not name.strip():
+        return None
+    arguments = inner.get("input")
+    if isinstance(arguments, str):
+        # function.arguments 必须是合法 JSON 字符串，否则无法还原成 tool_calls
+        try:
+            json.loads(arguments)
+        except (TypeError, ValueError):
+            return None
+    elif arguments is None:
+        arguments = "{}"
+    else:
+        arguments = json.dumps(arguments, ensure_ascii=False)
+    output = inner.get("output")
+    if not isinstance(output, str):
+        output = json.dumps(output if output is not None else "", ensure_ascii=False)
+    tool_call_id = card.get("tool_call_id")
+    if not isinstance(tool_call_id, str) or not tool_call_id:
+        tool_call_id = _random_tool_call_id()
+    return tool_call_id, name, arguments, output
+
+
+def expand_tool_calls_history(answer_text):
+    """将带 <tool_calls_render> 工具卡片的历史答案展开为 assistant(tool_calls)+tool 消息序列。
+
+    文本按卡片切分：某张卡片“之前”的文本作为发起该次调用的 assistant.content，卡片本身展开成
+    assistant.tool_calls + 对应的 ToolMessage，最后剩余的文本作为无工具调用的收尾 assistant。例：
+    "我来查询商品..."[card1]"我再查询店铺..."[card2]"为你找到..." ->
+        assistant(content="我来查询商品...", tool_calls=[call1]) / tool(result1) /
+        assistant(content="我再查询店铺...", tool_calls=[call2]) / tool(result2) /
+        assistant(content="为你找到...")
+    连续多张卡片之间若无正文，则合并到同一条 assistant 的 tool_calls 里。
+    单个卡片数据不是预期格式时不做转换，保留 <tool_calls_render> 原文当普通文本放进 content。
+
+    :param answer_text: 历史答案原文（含卡片）
+    :return: langchain 消息列表；无卡片时返回单条 AIMessage（原样文本）
+    """
+    if not isinstance(answer_text, str) or "<tool_calls_render>" not in answer_text:
+        return [AIMessage(content=answer_text)]
+
+    # 把原文切成 [("text", s) / ("card", parsed)] 的 token 序列
+    tokens = []
+    pos = 0
+    for match in _TOOL_CALLS_RENDER_RE.finditer(answer_text):
+        if match.start() > pos:
+            tokens.append(("text", answer_text[pos:match.start()]))
+        parsed = _parse_tool_calls_render_card(match.group(1))
+        if parsed is not None:
+            tokens.append(("card", parsed))
+        else:
+            # 非预期格式：不做转换，保留原始卡片文本，后续作为普通文本放进 content 提交
+            tokens.append(("text", match.group(0)))
+        pos = match.end()
+    if pos < len(answer_text):
+        tokens.append(("text", answer_text[pos:]))
+
+    messages = []
+    text_buf = ""
+    tool_calls_buf = []
+    tool_results_buf = []
+
+    def flush_turn():
+        nonlocal text_buf, tool_calls_buf, tool_results_buf
+        if not tool_calls_buf:
+            return
+        messages.append(
+            AIMessage(
+                content=text_buf,
+                tool_calls=[
+                    {"name": tc["function"]["name"], "args": tc["function"]["args"], "id": tc["id"]}
+                    for tc in tool_calls_buf
+                ],
+                # additional_kwargs 供 OpenAI 兼容协议（BaseChatOpenAI）直接序列化，tool_calls 供
+                # 统一消息格式的其他 provider 使用，两者保持同一批 id
+                additional_kwargs={"tool_calls": [
+                    {"id": tc["id"], "type": "function", "function": {"name": tc["function"]["name"], "arguments": tc["function"]["arguments"]}}
+                    for tc in tool_calls_buf
+                ]},
+            )
+        )
+        for call_id, output in tool_results_buf:
+            messages.append(ToolMessage(content=output, tool_call_id=call_id))
+        text_buf = ""
+        tool_calls_buf = []
+        tool_results_buf = []
+
+    for kind, value in tokens:
+        if kind == "card":
+            call_id, name, arguments, output = value
+            try:
+                args_dict = json.loads(arguments)
+                if not isinstance(args_dict, dict):
+                    args_dict = {}
+            except (TypeError, ValueError):
+                args_dict = {}
+            tool_calls_buf.append(
+                {"id": call_id, "function": {"name": name, "arguments": arguments, "args": args_dict}}
+            )
+            tool_results_buf.append((call_id, output))
+        else:
+            # 卡片之间出现的正文：若当前已有待发的工具调用，先结束上一轮，再以此正文开启下一轮
+            if tool_calls_buf:
+                flush_turn()
+            text_buf += value
+    flush_turn()
+    if text_buf.strip():
+        messages.append(AIMessage(content=text_buf))
+    if not messages:
+        messages.append(AIMessage(content=""))
+    return messages
 
 
 def _parse_tool_result(content, artifact=None):
@@ -445,6 +588,36 @@ def strip_tool_message_ids(content):
         # 未命中时保持原字符串，不重新序列化改变格式
         return content if cleaned == parsed else json.dumps(cleaned, ensure_ascii=False)
     return content
+
+
+def _unwrap_single_result(content):
+    """工具结果是只含一个 result 键的对象时，直接取 result 的值。"""
+    parsed = content
+    if isinstance(parsed, str):
+        try:
+            parsed = json.loads(parsed)
+        except (TypeError, ValueError):
+            return content
+    if isinstance(parsed, dict) and len(parsed) == 1 and "result" in parsed:
+        inner = parsed["result"]
+        if isinstance(inner, str):
+            return inner
+        return json.dumps(inner, ensure_ascii=False)
+    return content
+
+
+def simplify_tool_message_content(content):
+    """精简工具执行结果：在拿到 ToolMessage 时即调用，同时用于落库卡片与发给大模型。
+
+    1) content 是只含一个 text 块的数组时，直接用该 text 字符串作为 content；
+    2) 执行结果为对象且有且仅有一个 result 属性时，直接取 result 的值作为执行结果。
+    两者可叠加：先拆单 text 数组得到正文，再拆其中的 {"result": ...} 包装。
+    """
+    if isinstance(content, list) and len(content) == 1 and isinstance(content[0], dict):
+        block = content[0]
+        if block.get("type") == "text" and isinstance(block.get("text"), str):
+            content = block["text"]
+    return _unwrap_single_result(content)
 
 
 def _tool_result_for_display(content, media=False):
@@ -1167,9 +1340,15 @@ async def _yield_mcp_response(
                 display_message = chunk[0]
 
                 if tool_info:
-                    tool_lib_id, tool_record_id, record_result, tool_result = _parse_tool_result(
+                    tool_lib_id, tool_record_id, record_result, _tool_result = _parse_tool_result(
                         chunk[0].content, getattr(chunk[0], "artifact", None)
                     )
+                    # 拿到工具结果即精简，不再交给中间件后置处理：剔除执行详情 id、把只含单个
+                    # text 块的数组拆成字符串、把有且仅有一个 result 键的对象拆成 result 值。就地
+                    # 写回 ToolMessage.content，使 LangGraph 后续模型调用与卡片落库都用精简后的内容。
+                    simplified_result = simplify_tool_message_content(strip_tool_message_ids(chunk[0].content))
+                    if simplified_result != chunk[0].content:
+                        chunk[0].content = simplified_result
                     run_time = time.time() - tool_info.get('start_time', time.time())
                     if tool_lib_id:
                         try:
@@ -1188,11 +1367,12 @@ async def _yield_mcp_response(
                         tool_info.get("icon", ""),
                         tool_info["name"],
                         tool_info["input"],
-                        _tool_result_for_display(tool_result),
+                        _tool_result_for_display(simplified_result),
                         run_time,
                         tool_lib_id,
                         tool_record_id,
                         batch_args_tokens,
+                        tool_call_id=tool_id,
                     )
                     # LangGraph streams the same ToolMessage used by subsequent model calls.
                     display_message = chunk[0].model_copy(deep=True, update={"content": content})

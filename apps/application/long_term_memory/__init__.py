@@ -9,7 +9,6 @@ from langchain_core.messages import HumanMessage
 
 from application.flow.common import get_base_node_model
 from application.models import Chat, ChatRecord, Application, ApplicationLongTermMemory
-from common.utils.common import strip_tool_calls_render_meta
 from common.utils.logger import maxkb_logger
 from models_provider.tools import get_model_instance_by_model_workspace_id
 from ops import celery_app
@@ -361,7 +360,7 @@ def _run_extract(workspace_id, application_id, chat_user_id, config, history_lim
     new_conversation = json.dumps([
         {
             "用户": record.problem_text,
-            "AI": strip_tool_calls_render_meta(record.answer_text),
+            "AI": record.answer_text,
         }
         for record in history_chat_record
     ], ensure_ascii=False, indent=4)
