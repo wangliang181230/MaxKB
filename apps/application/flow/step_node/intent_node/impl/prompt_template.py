@@ -12,9 +12,6 @@ Note:
 - Please determine the match between the user's input content and the Intention classification list content, without judging or categorizing the match with the classification ID.
 - **When classifying, you must give higher weight to the context and intent continuity shown in the historical conversation. Do not rely solely on the literal meaning of the current input; instead, prioritize the most consistent classification with the previous dialogue flow.**
 
-## User Input
-{user_input}
-
 ## Reply requirements
 - The answer must be returned in JSON format.
 - Strictly ensure that the output is in a valid JSON format.

@@ -9,7 +9,7 @@ from functools import reduce
 
 from django.db.models import QuerySet
 from django.utils.translation import gettext_lazy as _
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import HumanMessage, SystemMessage
 
 from application.flow.i_step_node import INode, NodeResult
 from application.flow.step_node.intent_node.i_intent_node import IIntentNode
@@ -21,6 +21,12 @@ from .prompt_template import DEFAULT_PROMPT_TEMPLATE
 
 # 分类模板中已知的占位符，用于安全单遍替换（替代易报错的 str.format）
 _PLACEHOLDER_PATTERN = re.compile(r'\{(classification_list|user_input|output_json)\}')
+
+# 历史保存的模板中的「用户输入」段落需从系统提示词中整段移除（用户输入现单独作为 HumanMessage 发送），
+# 兼容中英繁三种标题，如：## User Input\n{user_input}\n\n
+_USER_INPUT_SECTION_PATTERN = re.compile(
+    r'##\s*(?:User Input|用户输入|用戶輸入)\s*\n\s*\{user_input\}\s*\n+'
+)
 
 
 def get_default_model_params_setting(model_id):
@@ -96,16 +102,18 @@ class BaseIntentNode(IIntentNode):
         # 保存问题到上下文
         self.context['user_input'] = user_input
 
-        # 构建分类提示词
+        # 构建分类提示词（系统提示词，仅含分类指令，不含用户输入）
         prompt_template = self.workflow_manage.generate_prompt(prompt_template) if prompt_template else None
-        prompt = self.build_classification_prompt(prompt_template, user_input, branch, output_reason)
-        self.context['system'] = prompt
+        system_prompt = self.build_classification_prompt(prompt_template, branch, output_reason)
+        self.context['system'] = system_prompt
 
-        # 生成消息列表（开启视觉时附带图片/视频）
-        question = self.generate_prompt_question(prompt, chat_model)
+        # 用户输入单独作为用户消息（开启视觉时附带图片/视频），与系统提示词拆分
+        question = self.generate_prompt_question(user_input, chat_model)
         # 仅当模型支持工具调用时，才把历史里的工具卡片还原成 tool_calls+tool 提交给模型
         message_list = self.generate_message_list(
-            question, expand_tool_calls_messages(history_message, model_supports_tool_call(model_id))
+            system_prompt,
+            question,
+            expand_tool_calls_messages(history_message, model_supports_tool_call(model_id)),
         )
         self.context['message_list'] = message_list
 
@@ -155,8 +163,8 @@ class BaseIntentNode(IIntentNode):
                 message.content = re.sub(r'<form_rander>.*?<\/form_rander>', '', message.content, flags=re.DOTALL)
         return history_message
 
-    def build_classification_prompt(self, prompt_template: str, user_input: str, branch: List[Dict], output_reason: bool) -> str:
-        """构建分类提示词"""
+    def build_classification_prompt(self, prompt_template: str, branch: List[Dict], output_reason: bool) -> str:
+        """构建分类系统提示词（不含用户输入，用户输入单独作为 HumanMessage 发送）"""
 
         classification_list = []
 
@@ -182,19 +190,24 @@ class BaseIntentNode(IIntentNode):
         output_json = f'{{\n"classificationId": 0{reason_field}\n}}'
 
         # 单遍安全替换已知占位符，避免用户模板中的字面 { } 触发 str.format 异常
+        # user_input 已不在系统提示词中渲染，遇到占位符则剔除，防止与单独的用户消息重复
         values = {
             'classification_list': json.dumps(classification_list, ensure_ascii=False),
-            'user_input': user_input,
             'output_json': output_json,
+            'user_input': '',
         }
         template = prompt_template or DEFAULT_PROMPT_TEMPLATE
+        # 先移除历史模板中的「用户输入」整段，再将剩余占位符安全替换
+        template = _USER_INPUT_SECTION_PATTERN.sub('', template)
         return _PLACEHOLDER_PATTERN.sub(lambda m: values.get(m.group(1), m.group(0)), template)
 
-    def generate_message_list(self, question: HumanMessage, history_message):
-        """生成消息列表"""
+    def generate_message_list(self, system: str, question: HumanMessage, history_message):
+        """生成消息列表：系统提示词作为 SystemMessage，与历史消息、用户输入分开"""
+        if system and len(system) > 0:
+            return [SystemMessage(system), *history_message, question]
         return [*history_message, question]
 
-    def generate_prompt_question(self, prompt, model):
+    def generate_prompt_question(self, user_input, model):
         image = self.get_image()
         video = self.get_video()
         vision = self.is_vision()
@@ -207,8 +220,8 @@ class BaseIntentNode(IIntentNode):
             videos = self._process_videos(video, model)
             self.generate_context_video(video)
         if images or videos:
-            return HumanMessage(content=[*videos, *images, {"type": "text", "text": prompt}])
-        return HumanMessage(content=prompt)
+            return HumanMessage(content=[*videos, *images, {"type": "text", "text": user_input}])
+        return HumanMessage(content=user_input)
 
     def is_vision(self):
         if "vision" in self.node_params_serializer.data:
