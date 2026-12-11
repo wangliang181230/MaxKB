@@ -42,6 +42,10 @@ class Model(AppModelMixin):
     meta = models.JSONField(verbose_name="模型元数据,用于存储下载,或者错误信息", default=dict)
 
     model_params_form = models.JSONField(verbose_name="模型参数配置", default=list)
+
+    # 模型功能配置，记录该模型支持的能力，如 {"supports": {"tool_call": true}} 表示支持工具调用。
+    # 供 AI 对话等节点判断能否把历史 <tool_calls_render> 卡片还原成标准 tool_calls + tool 消息。
+    config = models.JSONField(verbose_name="模型功能配置", default=dict, blank=True)
     workspace_id = models.CharField(max_length=64, verbose_name="工作空间id", default="default", db_index=True)
 
     class Meta:

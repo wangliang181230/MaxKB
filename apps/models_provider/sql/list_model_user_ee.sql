@@ -1,7 +1,7 @@
 SELECT *
 FROM (SELECT model."id"::text, model."name",
              model.model_name,
-             model.meta::json as meta, model.credential,
+             model.meta::json as meta, model.config::json as config, model.credential,
              model.model_params_form,
              model.model_type,
              model.provider,
