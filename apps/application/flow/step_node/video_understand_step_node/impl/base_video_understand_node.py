@@ -185,11 +185,14 @@ class BaseVideoUnderstandNode(IVideoUnderstandNode):
         question = self.generate_prompt_question(prompt)
         self.context['question'] = question.content
         # 生成消息列表, 真实的history_message（仅当模型支持工具调用时才还原历史里的工具卡片）
-        message_list = self.generate_message_list(video_model, system, prompt,
+        message_list = self.generate_message_list(video_model,
+                                                  system,
+                                                  prompt,
                                                   expand_tool_calls_messages(
-                                                      self.get_history_message(history_chat_record, dialogue_number,
-                                                                               video_model),
-                                                      model_supports_tool_call(model_id)), video)
+                                                      self.get_history_message(history_chat_record, dialogue_number, video_model),
+                                                      model_supports_tool_call(model_id)
+                                                  ),
+                                                  video)
         self.context['message_list'] = message_list
         self.generate_context_video(video)
         self.context['dialogue_type'] = dialogue_type

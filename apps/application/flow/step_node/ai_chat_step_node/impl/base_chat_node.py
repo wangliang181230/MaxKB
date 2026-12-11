@@ -180,12 +180,10 @@ def get_node_message(chat_record, runtime_node_id):
     node_details = chat_record.get_node_details_runtime_node_id(runtime_node_id)
     if node_details is None:
         return []
-    # 答案可能带工具卡片渲染块，具体是否还原为 tool_calls+tool 由 get_history_message 按模型能力统一处理
-    return [HumanMessage(node_details.get("question")), AIMessage(content=node_details.get("answer"))]
+    return [HumanMessage(node_details.get("question")), AIMessage(node_details.get("answer"))]
 
 
 def get_workflow_message(chat_record):
-    # 同上：先原样取出历史 AI 消息，卡片还原交由 get_history_message 处理
     return [chat_record.get_human_message(), chat_record.get_ai_message()]
 
 
