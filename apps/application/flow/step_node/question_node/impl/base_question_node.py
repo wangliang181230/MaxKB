@@ -17,7 +17,7 @@ from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 
 from application.flow.i_step_node import NodeResult, INode
 from application.flow.step_node.question_node.i_question_node import IQuestionNode
-from application.flow.tools import get_message_io_tokens
+from application.flow.tools import get_message_io_tokens, expand_tool_calls_messages, model_supports_tool_call
 from models_provider.models import Model
 from models_provider.tools import get_model_instance_by_model_workspace_id, get_model_credential
 
@@ -124,7 +124,10 @@ class BaseQuestionNode(IQuestionNode):
         self.context['question'] = question.content
         system = self.workflow_manage.generate_prompt(system)
         self.context['system'] = system
-        message_list = self.generate_message_list(system, prompt, history_message)
+        # 仅当模型支持工具调用时，才把历史里的工具卡片还原成 tool_calls+tool 提交给模型
+        message_list = self.generate_message_list(
+            system, prompt, expand_tool_calls_messages(history_message, model_supports_tool_call(model_id))
+        )
         self.context['message_list'] = message_list
         if stream:
             r = chat_model.stream(message_list)

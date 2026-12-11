@@ -508,6 +508,56 @@ def expand_tool_calls_history(answer_text):
     return messages
 
 
+def model_supports_tool_call(model_id):
+    """读取模型 config.supports.tool_call，判断该模型是否支持工具调用。
+
+    仅 LLM/IMAGE/MULTI 模型在界面上可维护该标记（存于 model.config，形如
+    {"supports": {"tool_call": true}}）。由于现阶段绝大多数大模型都支持函数调用，缺省一律按
+    支持处理：model.config 为空、config 里没有 supports、或 supports 里没有 tool_call 时都
+    返回 True；仅当显式配置为 false 时才返回 False（此时历史里的 <tool_calls_render> 卡片
+    按原样 content 提交，不还原为 tool_calls+tool）。
+    """
+    if not model_id:
+        return True
+    from models_provider.models import Model
+
+    model = QuerySet(Model).filter(id=model_id).first()
+    if model is None:
+        return True
+    # config / supports 都可能缺失或类型非法，逐层容错后按“默认支持”处理
+    config = model.config if isinstance(model.config, dict) else {}
+    supports = config.get("supports")
+    if not isinstance(supports, dict):
+        return True
+    value = supports.get("tool_call", True)
+    if isinstance(value, str):
+        return value.strip() in ("1", "true")
+    return bool(value)
+
+
+def expand_tool_calls_messages(messages, supports_tool_call=True):
+    """把历史消息列表里含 <tool_calls_render> 卡片的 AIMessage 还原成标准消息序列。
+
+    仅当模型支持工具调用(supports_tool_call)时才展开；否则原样返回，卡片仍以文本内联在
+    content 中提交（保持旧行为）。供 AI 对话以外的 LLM/IMAGE/MULTI 节点（意图识别、图片/
+    视频理解、问题优化等）复用，避免把工具卡片原文直接喂给模型。
+
+    :param messages: 已构建好的历史消息列表
+    :param supports_tool_call: 目标模型是否支持工具调用
+    :return: 展开后的消息列表（不支持或无卡片时与入参等价）
+    """
+    if not supports_tool_call:
+        return list(messages)
+    expanded = []
+    for message in messages:
+        content = getattr(message, "content", None)
+        if isinstance(message, AIMessage) and isinstance(content, str) and "<tool_calls_render>" in content:
+            expanded.extend(expand_tool_calls_history(content))
+        else:
+            expanded.append(message)
+    return expanded
+
+
 def _parse_tool_result(content, artifact=None):
     """Return (tool_id, tool_record_id, record data, display data) without changing the message.
 

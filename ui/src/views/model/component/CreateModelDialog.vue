@@ -133,6 +133,14 @@
                 </el-option>
               </el-select>
             </el-form-item>
+            <el-form-item v-if="supports_feature_visible">
+              <template #label>
+                <span>{{ $t('views.model.modelForm.supports.title') }}</span>
+              </template>
+              <el-checkbox v-model="base_form_data.supports_tool_call">
+                {{ $t('views.model.modelForm.supports.tool_call') }}
+              </el-checkbox>
+            </el-form-item>
           </template>
           <template #afterLabel="{ formfield }">
             <!-- 供应商有 API 文档页面时，在 API URL 标题后展示跳转链接 -->
@@ -318,7 +326,13 @@ const base_form_data = ref<{
   model_type: string
   model_name: string
   model_params_form: any
-}>({ name: '', model_type: '', model_name: '', model_params_form: [] })
+  supports_tool_call: boolean
+}>({ name: '', model_type: '', model_name: '', model_params_form: [], supports_tool_call: true })
+
+// 只有 LLM、IMAGE、MULTI 类型的大模型才需要维护“支持的功能”
+const supports_feature_visible = computed(() =>
+  ['LLM', 'IMAGE', 'MULTI'].includes(base_form_data.value.model_type),
+)
 
 const credential_form_data = ref<Dict<any>>({})
 
@@ -402,6 +416,7 @@ const list_base_model = (model_type: any, change?: boolean) => {
   if (change) {
     base_form_data.value.model_name = ''
     base_form_data.value.model_params_form = []
+    base_form_data.value.supports_tool_call = true
   }
   if (providerValue.value) {
     ProviderApi.listBaseModel(providerValue.value.provider, model_type, base_model_loading).then(
@@ -418,6 +433,7 @@ const close = () => {
     model_type: '',
     model_name: '',
     model_params_form: [],
+    supports_tool_call: true,
   }
   credential_form_data.value = {}
   model_form_field.value = []
@@ -434,6 +450,10 @@ const submit = () => {
           .createModel(
             {
               ...base_form_data.value,
+              // 仅 LLM/IMAGE/MULTI 维护工具调用能力，其他类型不下发该配置
+              config: supports_feature_visible.value
+                ? { supports: { tool_call: base_form_data.value.supports_tool_call } }
+                : {},
               credential: credential_form_data.value,
               provider: providerValue.value.provider,
             },

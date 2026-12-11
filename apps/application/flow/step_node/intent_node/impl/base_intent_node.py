@@ -13,7 +13,7 @@ from langchain_core.messages import HumanMessage
 
 from application.flow.i_step_node import INode, NodeResult
 from application.flow.step_node.intent_node.i_intent_node import IIntentNode
-from application.flow.tools import Reasoning, get_message_io_tokens
+from application.flow.tools import Reasoning, get_message_io_tokens, expand_tool_calls_messages, model_supports_tool_call
 from knowledge.models import File
 from models_provider.models import Model
 from models_provider.tools import get_model_instance_by_model_workspace_id, get_model_credential
@@ -103,7 +103,10 @@ class BaseIntentNode(IIntentNode):
 
         # 生成消息列表（开启视觉时附带图片/视频）
         question = self.generate_prompt_question(prompt, chat_model)
-        message_list = self.generate_message_list(question, history_message)
+        # 仅当模型支持工具调用时，才把历史里的工具卡片还原成 tool_calls+tool 提交给模型
+        message_list = self.generate_message_list(
+            question, expand_tool_calls_messages(history_message, model_supports_tool_call(model_id))
+        )
         self.context['message_list'] = message_list
 
         # 调用模型进行分类

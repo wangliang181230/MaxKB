@@ -11,7 +11,7 @@ from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, AI
 from django.utils.translation import gettext_lazy as _
 from application.flow.i_step_node import NodeResult, INode
 from application.flow.step_node.image_understand_step_node.i_image_understand_node import IImageUnderstandNode
-from application.flow.tools import Reasoning, get_message_io_tokens
+from application.flow.tools import Reasoning, get_message_io_tokens, expand_tool_calls_messages, model_supports_tool_call
 from common.utils.common import normalize_uuid
 from knowledge.models import File
 from models_provider.tools import get_model_instance_by_model_workspace_id
@@ -195,9 +195,15 @@ class BaseImageUnderstandNode(IImageUnderstandNode):
         self.context['question'] = question.content
         system = self.workflow_manage.generate_prompt(system)
         self.context['system'] = system
-        # 生成消息列表, 真实的history_message
-        message_list = self.generate_message_list(image_model, system, prompt,
-                                                  self.get_history_message(history_chat_record, dialogue_number), image)
+        # 生成消息列表, 真实的history_message（仅当模型支持工具调用时才还原历史里的工具卡片）
+        message_list = self.generate_message_list(image_model,
+                                                  system,
+                                                  prompt,
+                                                  expand_tool_calls_messages(
+                                                      self.get_history_message(history_chat_record, dialogue_number),
+                                                      model_supports_tool_call(model_id)
+                                                  ),
+                                                  image)
         self.context['message_list'] = message_list
         self.generate_context_image(image)
         self.context['dialogue_type'] = dialogue_type

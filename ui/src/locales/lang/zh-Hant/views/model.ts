@@ -79,6 +79,10 @@ export default {
       placeholder: '自訂輸入基礎模型後按 Enter 即可',
       requiredMessage: '基礎模型不能為空',
     },
+    supports: {
+      title: '支援的功能',
+      tool_call: '工具呼叫',
+    },
   },
   download: {
     downloading: '正在下載中',

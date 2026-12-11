@@ -243,7 +243,10 @@
             /> </el-form-item
         ></template>
 
-        <div class="mb-8 mt-12 flex-between">
+        <div
+          class="mb-8 mt-12 flex-between"
+          :class="{ 'tool-config-disabled': !supports_tool_call }"
+        >
           <span class="mr-4 lighter">
             {{ $t('views.tool.skill.title') }}
           </span>
@@ -254,7 +257,18 @@
             />
           </div>
         </div>
-        <el-card shadow="never" style="--el-card-padding: 12px" class="mb-12">
+        <el-card
+          shadow="never"
+          style="--el-card-padding: 12px"
+          class="mb-12"
+          :class="{ 'tool-config-masked': !supports_tool_call }"
+        >
+          <div v-if="!supports_tool_call" class="tool-config-mask">
+            <span class="tool-config-mask-tip">
+              <AppIcon iconName="app-warning" class="mr-6"></AppIcon>
+              {{ $t('workflow.nodes.aiChatNode.notSupportToolCall') }}
+            </span>
+          </div>
           <!-- MCP-->
           <div>
             <div class="flex-between mb-8" @click="collapseData.MCP = !collapseData.MCP">
@@ -648,6 +662,45 @@ const route = useRoute()
 const defaultModelId = computed(() => {
   return getResourceDetail?.()?.value?.default_model_setting?.['LLM']?.model_id || ''
 })
+
+// 当前选中的模型 id：default 用应用默认模型，reference 无法在前端确定，custom 用节点选择的模型
+const current_model_id = computed(() => {
+  if (chat_data.value.model_id_type === 'default') {
+    return defaultModelId.value
+  }
+  if (chat_data.value.model_id_type === 'reference') {
+    return ''
+  }
+  return chat_data.value.model_id
+})
+
+// 模型是否支持工具调用：与后端 model_supports_tool_call 语义一致——缺省一律按支持处理，
+// 仅当模型 config.supports.tool_call 显式为 false 时才不支持。reference 模式无法确定具体模型，按支持处理（后端仍会门控）。
+const supports_tool_call = computed(() => {
+  if (chat_data.value.model_id_type === 'reference') {
+    return true
+  }
+  const model_id = current_model_id.value
+  if (!model_id) {
+    return true
+  }
+  const options = modelOptions.value || {}
+  const all: any[] = Array.isArray(options) ? options : Object.values(options).flat()
+  const model = all.find((m: any) => m?.id === model_id)
+  if (!model) {
+    return true
+  }
+  const config = model.config && typeof model.config === 'object' ? model.config : {}
+  const supports = config.supports && typeof config.supports === 'object' ? config.supports : {}
+  if ('tool_call' in supports) {
+    const value = supports.tool_call
+    if (typeof value === 'string') {
+      return value.trim().toLowerCase() !== 'false'
+    }
+    return !!value
+  }
+  return true
+})
 const {
   params: { id },
 } = route as any
@@ -1002,4 +1055,38 @@ onMounted(() => {
   getSkillToolSelectOptions()
 })
 </script>
-<style lang="scss" scoped></style>
+<style lang="scss" scoped>
+.tool-config-disabled {
+  pointer-events: none;
+  opacity: 0.5;
+  user-select: none;
+}
+.tool-config-masked {
+  position: relative;
+}
+.tool-config-mask {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.28);
+  border-radius: 6px;
+  cursor: not-allowed;
+}
+.tool-config-mask-tip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 90%;
+  padding: 6px 14px;
+  background: var(--el-bg-color, #fff);
+  border-radius: 6px;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.18);
+  color: var(--el-text-color-primary);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  text-align: center;
+}
+</style>
