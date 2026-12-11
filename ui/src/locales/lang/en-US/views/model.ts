@@ -84,6 +84,10 @@ export default {
       placeholder: 'Enter the base model name and press Enter to add',
       requiredMessage: 'Base model cannot be empty',
     },
+    supports: {
+      title: 'Supported Features',
+      tool_call: 'Tool Calling',
+    },
   },
   download: {
     downloading: 'Downloading...',

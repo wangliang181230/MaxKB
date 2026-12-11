@@ -89,6 +89,10 @@ interface Model {
    * 模型参数配置
    */
   model_params_form: Dict<any>[]
+  /**
+   * 模型功能配置，如 { supports: { tool_call: true } }
+   */
+  config?: Dict<any>
   resource_count: number
   create_time?: any
 }
@@ -113,6 +117,10 @@ interface CreateModelRequest {
    * 供应商
    */
   provider: string
+  /**
+   * 模型功能配置，如 { supports: { tool_call: true } }
+   */
+  config?: Dict<any>
 }
 
 interface EditModelRequest {
@@ -132,6 +140,10 @@ interface EditModelRequest {
    * 认证信息
    */
   credential: any
+  /**
+   * 模型功能配置，如 { supports: { tool_call: true } }
+   */
+  config?: Dict<any>
 }
 
 interface BaseModel {

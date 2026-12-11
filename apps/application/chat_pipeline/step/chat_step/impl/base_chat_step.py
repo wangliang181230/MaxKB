@@ -17,7 +17,7 @@ from application.chat_pipeline.pipeline_manage import PipelineManage
 from application.chat_pipeline.step.chat_step.i_chat_step import IChatStep, PostResponseHandler
 from application.flow.common import compress_empty_memory_content
 from application.flow.i_step_node import add_access_num
-from application.flow.tools import Reasoning, get_tools, mcp_response_generator
+from application.flow.tools import Reasoning, get_tools, mcp_response_generator, get_message_io_tokens
 from application.long_term_memory import extract_long_term_memory
 from application.models import (
     Application,
@@ -78,7 +78,16 @@ def event_content(
     reasoning_content = ""
     try:
         response_reasoning_content = False
+        # 节点总量：累加流中每一个 AIMessage 的真实 usage。多轮工具调用时每次模型调用（含生成工具
+        # 参数那一轮）都会在响应流末尾带一个 usage 尾块，逐个累加即为全部调用之和；不依赖
+        # ToolMessage 透传，mcp_output_enable 开关、tool_id 匹配失败都不会造成丢失。
+        total_in = 0
+        total_out = 0
         for chunk in response:
+            if isinstance(chunk, AIMessage):
+                chunk_in, chunk_out = get_message_io_tokens(chunk)
+                total_in += chunk_in
+                total_out += chunk_out
             reasoning_chunk = reasoning.get_reasoning_content(chunk)
             content_chunk = reasoning_chunk.get("content")
             if "reasoning_content" in chunk.additional_kwargs:
@@ -132,12 +141,9 @@ def event_content(
         )
         # 获取token
         if is_ai_chat:
-            try:
-                request_token = chat_model.get_num_tokens_from_messages(message_list)
-                response_token = chat_model.get_num_tokens(all_text)
-            except Exception as e:
-                request_token = 0
-                response_token = 0
+            # 全部取自大模型返回的真实 usage：累加多轮工具调用与最终回答的各次调用
+            request_token = total_in
+            response_token = total_out
         else:
             request_token = 0
             response_token = 0
@@ -758,8 +764,8 @@ class BaseChatStep(IChatStep):
                 chat_user_type,
             )
             if is_ai_chat:
-                request_token = chat_model.get_num_tokens_from_messages(message_list)
-                response_token = chat_model.get_num_tokens(chat_result.content)
+                # 非流式单次调用，只从大模型返回的真实 usage 取输入/输出 token
+                request_token, response_token = get_message_io_tokens(chat_result)
             else:
                 request_token = 0
                 response_token = 0

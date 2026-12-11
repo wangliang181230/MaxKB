@@ -108,6 +108,14 @@
             </el-option>
           </el-select>
         </el-form-item>
+        <el-form-item v-if="supports_feature_visible">
+          <template #label>
+            <span>{{ $t('views.model.modelForm.supports.title') }}</span>
+          </template>
+          <el-checkbox v-model="supports_tool_call">
+            {{ $t('views.model.modelForm.supports.tool_call') }}
+          </el-checkbox>
+        </el-form-item>
       </template>
       <template #afterLabel="{ formfield }">
         <!-- 供应商有 API 文档页面时，在 API URL 标题后展示跳转链接 -->
@@ -206,6 +214,13 @@ const base_form_data = ref<{
   model_name: string
 }>({ name: '', model_type: '', model_name: '' })
 
+// 工具调用开关，仅 LLM、IMAGE、MULTI 类型大模型可维护；绝大多数模型支持，默认勾选
+const supports_tool_call = ref<boolean>(true)
+// 只有 LLM、IMAGE、MULTI 类型的大模型才需要维护“支持的功能”
+const supports_feature_visible = computed(() =>
+  ['LLM', 'IMAGE', 'MULTI'].includes(base_form_data.value.model_type),
+)
+
 const credential_form_data = ref<Dict<any>>({})
 
 const form_data = computed({
@@ -261,6 +276,12 @@ const open = (provider: Provider, model: Model) => {
         model_type: model.model_type,
         model_name: model.model_name,
       }
+      // 缺省视为支持，仅当显式配置 tool_call=false 时才不勾选
+      supports_tool_call.value = !(
+        ok.data.config &&
+          ok.data.config.supports &&
+          ok.data.config.supports.tool_call === false
+      )
       form_data.value = model.credential
       getModelForm(model.model_name)
     })
@@ -269,6 +290,7 @@ const open = (provider: Provider, model: Model) => {
 
 const close = () => {
   base_form_data.value = { name: '', model_type: '', model_name: '' }
+  supports_tool_call.value = true
   dynamicsFormRef.value?.ruleFormRef?.resetFields()
   credential_form_data.value = {}
   model_form_field.value = []
@@ -284,6 +306,10 @@ const submit = () => {
           modelValue.value.id,
           {
             ...base_form_data.value,
+            // 仅 LLM/IMAGE/MULTI 维护工具调用能力，其他类型不下发该配置
+            config: supports_feature_visible.value
+              ? { supports: { tool_call: supports_tool_call.value } }
+              : {},
             credential: credential_form_data.value,
           },
           loading,

@@ -196,6 +196,7 @@ export default {
       defaultPrompt: '已知信息',
       think: '思考过程',
       historyMessage: '历史聊天记录',
+      notSupportToolCall: '当前大模型不支持工具调用',
     },
     searchKnowledgeNode: {
       label: '知识库检索',
@@ -515,9 +516,6 @@ export default {
 注：
 - 请判断用户输入内容与意图分类列表内容之间的匹配度，注意不要以分类ID作为评判或归类的依据。
 - **在分类时，必须更加重视历史对话中表现的上下文和意图连贯性。不要仅依赖当前输入的字面意思；相反，应优先考虑与先前对话流程最匹配的分类。**
-
-## 用户输入
-{user_input}
 
 ## 回复要求
 - 回复内容必须以JSON格式返回。
