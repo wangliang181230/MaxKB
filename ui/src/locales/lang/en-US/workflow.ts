@@ -195,6 +195,7 @@ export default {
       defaultPrompt: 'Known Information',
       think: 'Thinking Process',
       historyMessage: 'Historical chat records',
+      notSupportToolCall: 'The current model does not support tool calling; tool configuration is disabled',
     },
     searchKnowledgeNode: {
       label: 'Knowledge Retrieval',

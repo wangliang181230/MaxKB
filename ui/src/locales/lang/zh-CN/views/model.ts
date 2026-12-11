@@ -77,6 +77,10 @@ export default {
       placeholder: '自定义输入基础模型后回车即可',
       requiredMessage: '基础模型不能为空',
     },
+    supports: {
+      title: '支持的功能',
+      tool_call: '工具调用',
+    },
   },
   download: {
     downloading: '正在下载中',

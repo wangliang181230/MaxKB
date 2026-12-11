@@ -6,4 +6,6 @@ export interface ToolCalls {
   run_time?: number
   tool_id?: string
   tool_record_id?: string
+  tool_call_id?: string
+  args_tokens?: { in: number; out: number }
 }

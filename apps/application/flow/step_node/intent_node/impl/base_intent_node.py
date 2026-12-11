@@ -13,7 +13,7 @@ from langchain_core.messages import HumanMessage
 
 from application.flow.i_step_node import INode, NodeResult
 from application.flow.step_node.intent_node.i_intent_node import IIntentNode
-from application.flow.tools import Reasoning
+from application.flow.tools import Reasoning, get_message_io_tokens, expand_tool_calls_messages, model_supports_tool_call
 from knowledge.models import File
 from models_provider.models import Model
 from models_provider.tools import get_model_instance_by_model_workspace_id, get_model_credential
@@ -31,10 +31,10 @@ def get_default_model_params_setting(model_id):
     return model_params_setting
 
 
-def _write_context(node_variable: Dict, workflow_variable: Dict, node: INode, workflow, answer: str):
-    chat_model = node._token_count_model
-    message_tokens = chat_model.get_num_tokens_from_messages(node_variable.get('message_list'))
-    answer_tokens = chat_model.get_num_tokens(answer)
+def _write_context(node_variable: Dict, workflow_variable: Dict, node: INode, workflow, answer: str,
+                   io_tokens: tuple = None):
+    # 只从大模型返回的真实 usage 取输入/输出 token，不做内容分词估算；拿不到则为 0
+    message_tokens, answer_tokens = io_tokens or (0, 0)
 
     node.context['message_tokens'] = message_tokens
     node.context['answer_tokens'] = answer_tokens
@@ -50,7 +50,8 @@ def _write_context(node_variable: Dict, workflow_variable: Dict, node: INode, wo
 def write_context(node_variable: Dict, workflow_variable: Dict, node: INode, workflow):
     response = node_variable.get('result')
     answer = Reasoning('', '')._normalize_content(response.content)
-    _write_context(node_variable, workflow_variable, node, workflow, answer)
+    # 单次 invoke 调用，直接读取响应对象的真实 usage
+    _write_context(node_variable, workflow_variable, node, workflow, answer, get_message_io_tokens(response))
 
 
 class BaseIntentNode(IIntentNode):
@@ -102,7 +103,10 @@ class BaseIntentNode(IIntentNode):
 
         # 生成消息列表（开启视觉时附带图片/视频）
         question = self.generate_prompt_question(prompt, chat_model)
-        message_list = self.generate_message_list(question, history_message)
+        # 仅当模型支持工具调用时，才把历史里的工具卡片还原成 tool_calls+tool 提交给模型
+        message_list = self.generate_message_list(
+            question, expand_tool_calls_messages(history_message, model_supports_tool_call(model_id))
+        )
         self.context['message_list'] = message_list
 
         # 调用模型进行分类

@@ -23,7 +23,7 @@ from django.db import connection
 from django.db.models import QuerySet
 from django.utils.translation import gettext as _
 from knowledge.models import File
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from models_provider.models import Model
 from models_provider.tools import get_model_credential, get_model_instance_by_model_workspace_id
 from tools.models import Tool, ToolType
@@ -31,18 +31,28 @@ from tools.models import Tool, ToolType
 from application.flow.common import WorkflowMode
 from application.flow.i_step_node import INode, NodeResult
 from application.flow.step_node.ai_chat_step_node.i_chat_node import IChatNode
-from application.flow.tools import Reasoning, get_tools, mcp_response_generator
+from application.flow.tools import Reasoning, get_tools, mcp_response_generator, get_message_io_tokens, expand_tool_calls_messages, model_supports_tool_call
 from application.models import Application, ApplicationAccessToken, ApplicationApiKey
 
 
 def _write_context(
-    node_variable: Dict, workflow_variable: Dict, node: INode, workflow, answer: str, reasoning_content: str
+    node_variable: Dict,
+    workflow_variable: Dict,
+    node: INode,
+    workflow,
+    answer: str,
+    reasoning_content: str,
+    io_tokens: tuple = None,
+    tool_args_tokens: Dict = None,
 ):
-    chat_model = node._token_count_model
-    message_tokens = chat_model.get_num_tokens_from_messages(node_variable.get("message_list"))
-    answer_tokens = chat_model.get_num_tokens(answer)
+    # io_tokens 已是本节点所有大模型调用（含多轮工具参数生成）真实 usage 的累加值，直接写入，不再叠加。
+    message_tokens, answer_tokens = io_tokens or (0, 0)
     node.context["message_tokens"] = message_tokens
     node.context["answer_tokens"] = answer_tokens
+    tool_args_tokens = tool_args_tokens or {"in": 0, "out": 0}
+    # tool_args_tokens 仅用于前端执行详情展示；节点总量已通过累加各轮 AIMessage usage 包含这些调用，不再叠加。
+    if (tool_args_tokens.get("in", 0) or 0) or (tool_args_tokens.get("out", 0) or 0):
+        node.context["tool_args_tokens"] = tool_args_tokens
     node.context["answer"] = answer
     node.context["question"] = node_variable["question"]
     node.context["run_time"] = time.time() - node.context["start_time"]
@@ -70,10 +80,26 @@ def write_context_stream(node_variable: Dict, workflow_variable: Dict, node: INo
         model_setting.get("reasoning_content_start", "<think>"), model_setting.get("reasoning_content_end", "</think>")
     )
     response_reasoning_content = False
+    # 仅用于前端展示的每批工具参数 token（从 ToolMessage 透传累计，不参与节点总量计算）
+    tool_args_tokens = {"in": 0, "out": 0}
+    # 节点总量：累加流中每一个 AIMessage 的真实 usage。多轮工具调用时，每次模型调用（含生成工具
+    # 参数那一轮）都会在响应流末尾带一个 usage 尾块，逐个累加即为全部调用之和；不依赖
+    # ToolMessage 透传，因此 mcp_output_enable 开关、tool_id 匹配失败等都不会造成丢失。
+    total_in = 0
+    total_out = 0
 
     for chunk in response:
         if workflow.is_the_task_interrupted():
             break
+        if isinstance(chunk, AIMessage):
+            chunk_in, chunk_out = get_message_io_tokens(chunk)
+            total_in += chunk_in
+            total_out += chunk_out
+        elif isinstance(chunk, ToolMessage) and chunk.additional_kwargs.get("tool_args_tokens"):
+            # 仅累计到 tool_args_tokens 供前端展示，节点总量已在上面按 AIMessage 累加
+            batch_tokens = chunk.additional_kwargs["tool_args_tokens"]
+            tool_args_tokens["in"] += batch_tokens.get("in", 0) or 0
+            tool_args_tokens["out"] += batch_tokens.get("out", 0) or 0
         reasoning_chunk = reasoning.get_reasoning_content(chunk)
         content_chunk = reasoning_chunk.get("content")
         if "reasoning_content" in chunk.additional_kwargs:
@@ -103,7 +129,9 @@ def write_context_stream(node_variable: Dict, workflow_variable: Dict, node: INo
     }
     answer = "".join(answer_chunks)
     reasoning_content = "".join(reasoning_content_chunks)
-    _write_context(node_variable, workflow_variable, node, workflow, answer, reasoning_content)
+    _write_context(
+        node_variable, workflow_variable, node, workflow, answer, reasoning_content, (total_in, total_out), tool_args_tokens
+    )
 
 
 def write_context(node_variable: Dict, workflow_variable: Dict, node: INode, workflow):
@@ -130,7 +158,10 @@ def write_context(node_variable: Dict, workflow_variable: Dict, node: INode, wor
         reasoning_content = (reasoning_result.get("reasoning_content") or "") + (
             reasoning_result_end.get("reasoning_content") or ""
         )
-    _write_context(node_variable, workflow_variable, node, workflow, content, reasoning_content)
+    # 非流式单次调用，直接读取响应对象的真实 usage
+    _write_context(
+        node_variable, workflow_variable, node, workflow, content, reasoning_content, get_message_io_tokens(response)
+    )
 
 
 CHAT_FILE_LIST_FIELDS = ("image_list", "document_list", "audio_list", "video_list", "other_list")
@@ -228,8 +259,11 @@ class BaseChatNode(IChatNode):
         workspace_id = self.workflow_manage.get_body().get("workspace_id")
         chat_model = get_model_instance_by_model_workspace_id(model_id, workspace_id, **(model_params_setting or {}))
         self._token_count_model = chat_model
+        # 模型是否支持工具调用：不支持则历史卡片按原样提交，且完全不绑定/不执行任何工具
+        supports_tool_call = model_supports_tool_call(model_id)
         history_message = self.get_history_message(
-            history_chat_record, dialogue_number, dialogue_type, self.runtime_node_id
+            history_chat_record, dialogue_number, dialogue_type, self.runtime_node_id,
+            supports_tool_call,
         )
         self.context["history_message"] = [
             {"content": message.content, "role": message.type}
@@ -263,24 +297,28 @@ class BaseChatNode(IChatNode):
         tool_ids = [i for i in (tool_ids or []) if i in authorized_set]
         skill_tool_ids = [i for i in (skill_tool_ids or []) if i in authorized_set]
         mcp_tool_id = mcp_tool_id if (mcp_tool_id and mcp_tool_id in authorized_set) else None
-        # 处理 MCP 请求
-        mcp_result = self._handle_mcp_request(
-            mcp_source,
-            mcp_servers,
-            mcp_tool_id,
-            mcp_tool_ids,
-            tool_ids,
-            application_ids,
-            skill_tool_ids,
-            mcp_output_enable,
-            chat_model,
-            SystemMessage(system),
-            message_list,
-            history_message,
-            question,
-            chat_id,
-            workspace_id,
-            runtime_user_id,
+        # 处理 MCP 请求：模型不支持工具调用时，即便节点已配置工具，也跳过绑定与执行，直接走普通对话
+        mcp_result = (
+            self._handle_mcp_request(
+                mcp_source,
+                mcp_servers,
+                mcp_tool_id,
+                mcp_tool_ids,
+                tool_ids,
+                application_ids,
+                skill_tool_ids,
+                mcp_output_enable,
+                chat_model,
+                SystemMessage(system),
+                message_list,
+                history_message,
+                question,
+                chat_id,
+                workspace_id,
+                runtime_user_id,
+            )
+            if supports_tool_call
+            else None
         )
         if mcp_result:
             return mcp_result
@@ -527,7 +565,7 @@ class BaseChatNode(IChatNode):
         return str(self.workflow_manage.get_reference_field(fields[0], fields[1:])) if fields else ""
 
     @staticmethod
-    def get_history_message(history_chat_record, dialogue_number, dialogue_type, runtime_node_id):
+    def get_history_message(history_chat_record, dialogue_number, dialogue_type, runtime_node_id, supports_tool_call=True):
         """获取历史消息"""
         if dialogue_number <= 0:
             return []
@@ -543,7 +581,8 @@ class BaseChatNode(IChatNode):
         for message in history_message:
             if isinstance(message.content, str):
                 message.content = re.sub(r"<form_rander>.*?<\/form_rander>", "", message.content, flags=re.DOTALL)
-        return history_message
+        # 仅当模型支持工具调用时，把历史里的工具卡片还原成 assistant(tool_calls)+tool；否则按原样 content 提交
+        return expand_tool_calls_messages(history_message, supports_tool_call)
 
     def generate_prompt_question(self, prompt, model):
         image = self.get_image()

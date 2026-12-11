@@ -196,6 +196,7 @@ export default {
       defaultPrompt: '已知信息',
       think: '思考过程',
       historyMessage: '历史聊天记录',
+      notSupportToolCall: '当前大模型不支持工具调用',
     },
     searchKnowledgeNode: {
       label: '知识库检索',

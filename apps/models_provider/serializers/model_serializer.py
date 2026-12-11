@@ -53,6 +53,7 @@ class ModelModelSerializer(serializers.ModelSerializer):
             "credential",
             "meta",
             "model_params_form",
+            "config",
             "workspace_id",
             "create_time",
             "update_time",
@@ -66,6 +67,7 @@ class ModelCreateRequest(serializers.Serializer):
     model_name = serializers.CharField(required=True, label=_("base model"))
     model_params_form = serializers.ListField(required=False, default=list, label=_("parameter configuration"))
     credential = serializers.DictField(required=True, label=_("certification information"))
+    config = serializers.DictField(required=False, default=dict, label=_("model config"))
 
 
 class ModelPullManage:
@@ -116,6 +118,7 @@ class ModelSerializer(serializers.Serializer):
             "model_name": model.model_name,
             "status": model.status,
             "meta": model.meta,
+            "config": model.config,
             "credential": ModelProvideConstants[model.provider]
             .value.get_model_credential(model.model_type, model.model_name)
             .encryption_dict(credential),
@@ -238,6 +241,19 @@ class ModelSerializer(serializers.Serializer):
                         model.__setattr__(update_key, rsa_long_encrypt(model_credential_str))
                     else:
                         model.__setattr__(update_key, instance.get(update_key))
+            # config 做浅合并而非整段替换：保留原有其它键，supports 再单独按子键合并
+            new_config = instance.get("config")
+            if isinstance(new_config, dict):
+                merged_config = dict(model.config) if isinstance(model.config, dict) else {}
+                for key, value in new_config.items():
+                    if key == "supports" and isinstance(value, dict):
+                        base_supports = merged_config.get("supports")
+                        supports = dict(base_supports) if isinstance(base_supports, dict) else {}
+                        supports.update(value)
+                        merged_config["supports"] = supports
+                    else:
+                        merged_config[key] = value
+                model.config = merged_config
 
             ModelManage.delete_key(str(model.id))
             model.save()
@@ -256,6 +272,7 @@ class ModelSerializer(serializers.Serializer):
         model_name = serializers.CharField(required=False, label=(_("base model")))
 
         credential = serializers.DictField(required=False, label=(_("certification information")))
+        config = serializers.DictField(required=False, label=(_("model config")))
         workspace_id = serializers.CharField(required=False, label=(_("workspace id")))
 
         def is_valid(self, model=None, raise_exception=False):
@@ -292,6 +309,7 @@ class ModelSerializer(serializers.Serializer):
         model_name = serializers.CharField(required=True, label=_("base model"))
         model_params_form = serializers.ListField(required=False, default=list, label=_("parameter configuration"))
         credential = serializers.DictField(required=True, label=_("certification information"))
+        config = serializers.DictField(required=False, default=dict, label=_("model config"))
         workspace_id = serializers.CharField(required=False, label=_("workspace id"), max_length=128)
 
         def is_valid(self, *, raise_exception=False):
@@ -335,6 +353,7 @@ class ModelSerializer(serializers.Serializer):
                 "model_type": self.data.get("model_type"),
                 "model_name": self.data.get("model_name"),
                 "model_params_form": self.data.get("model_params_form"),
+                "config": self.data.get("config") or {},
                 "workspace_id": workspace_id,
             }
             model = Model(**model_data)
@@ -473,6 +492,7 @@ class ModelSerializer(serializers.Serializer):
                 "model_name": model.model_name,
                 "status": model.status,
                 "meta": model.meta,
+                "config": model.config,
                 "user_id": model.user_id,
                 "username": model.user.username,
                 "nick_name": model.user.nick_name,
@@ -580,6 +600,7 @@ class WorkspaceSharedModelSerializer(serializers.Serializer):
                 "model_name": model.model_name,
                 "status": model.status,
                 "meta": model.meta,
+                "config": model.config,
                 "user_id": model.user_id,
                 "nick_name": model.user.nick_name,
                 "username": model.user.username,

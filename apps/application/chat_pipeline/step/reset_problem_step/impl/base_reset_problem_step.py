@@ -12,6 +12,7 @@ from django.utils.translation import gettext as _
 from langchain_core.messages import HumanMessage
 
 from application.chat_pipeline.step.reset_problem_step.i_reset_problem_step import IResetProblemStep
+from application.flow.tools import get_message_io_tokens
 from application.models import ChatRecord
 from common.utils.split_model import flat_map
 from models_provider.tools import get_model_instance_by_model_workspace_id
@@ -46,8 +47,8 @@ class BaseResetProblemStep(IResetProblemStep):
             padding_problem = response.content
 
         try:
-            request_token = chat_model.get_num_tokens_from_messages(message_list)
-            response_token = chat_model.get_num_tokens(padding_problem)
+            # 只从大模型返回的真实 usage 取输入/输出 token，不做内容分词估算
+            request_token, response_token = get_message_io_tokens(response)
         except Exception as e:
             request_token = 0
             response_token = 0
