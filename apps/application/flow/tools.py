@@ -38,9 +38,11 @@ from typing import Iterator
 import langchain_core.messages.ai as _lc_ai_module
 import uuid_utils.compat as uuid
 from asgiref.sync import sync_to_async
+from common.constants.cache_version import Cache_Version
 from common.result import result
 from common.utils.common import get_env_int, normalize_uuid
 from common.utils.logger import maxkb_logger
+from django.core.cache import cache
 from deepagents import (
     GeneralPurposeSubagentProfile,
     HarnessProfile,
@@ -508,31 +510,98 @@ def expand_tool_calls_history(answer_text):
     return messages
 
 
-def model_supports_tool_call(model_id):
-    """读取模型 config.supports.tool_call，判断该模型是否支持工具调用。
+MODEL_CONFIG_CACHE_TIMEOUT = 60 * 10
 
-    仅 LLM/IMAGE/MULTI 模型在界面上可维护该标记（存于 model.config，形如
-    {"supports": {"tool_call": true}}）。由于现阶段绝大多数大模型都支持函数调用，缺省一律按
-    支持处理：model.config 为空、config 里没有 supports、或 supports 里没有 tool_call 时都
-    返回 True；仅当显式配置为 false 时才返回 False（此时历史里的 <tool_calls_render> 卡片
-    按原样 content 提交，不还原为 tool_calls+tool）。
+
+def get_model_config(model_id):
+    """读取模型的 config 字段，按 model_id 缓存 10 分钟。
+
+    工作流执行期间会高频判断模型的各类能力（tool_call/json_schema/json_object），
+    每次都查库开销明显。模型不存在或 config 不是对象时缓存空 dict，避免无效 id 反复查库。
+    只读不写，调用方不要修改返回的对象。
     """
-    if not model_id:
-        return True
+    key = Cache_Version.MODEL_CONFIG.get_key(model_id=model_id)
+    version = Cache_Version.MODEL_CONFIG.get_version()
+    config = cache.get(key, version=version)
+    if isinstance(config, dict):
+        return config
     from models_provider.models import Model
 
     model = QuerySet(Model).filter(id=model_id).first()
-    if model is None:
-        return True
-    # config / supports 都可能缺失或类型非法，逐层容错后按“默认支持”处理
-    config = model.config if isinstance(model.config, dict) else {}
+    config = model.config if model is not None and isinstance(model.config, dict) else {}
+    cache.set(key, config, version=version, timeout=MODEL_CONFIG_CACHE_TIMEOUT)
+    return config
+
+
+def model_supports_feature(model_id, feature, default_value=True):
+    """读取模型 config.supports.<feature>，判断该模型是否支持某项功能。
+
+    仅 LLM/IMAGE/MULTI 模型在界面上可维护该标记（存于 model.config，形如
+    {"supports": {"tool_call": true, "json_schema": true, "json_object": true}}）。
+    由于现阶段绝大多数大模型都支持这些能力，缺省一律按支持处理：model.config 为空、
+    config 里没有 supports、或 supports 里没有该键时都返回 True；仅当显式配置为 false
+    时才返回 False。
+    """
+    if not model_id:
+        return default_value
+    config = get_model_config(str(model_id))
+    # supports 可能缺失或类型非法，逐层容错后按“默认支持”处理
     supports = config.get("supports")
     if not isinstance(supports, dict):
-        return True
-    value = supports.get("tool_call", True)
+        return default_value
+    value = supports.get(feature, default_value)
     if isinstance(value, str):
         return value.strip() in ("1", "true")
     return bool(value)
+
+
+def model_supports_tool_call(model_id):
+    """判断模型是否支持工具调用（config.supports.tool_call，缺省按支持处理）。
+
+    不支持时历史里的 <tool_calls_render> 卡片按原样 content 提交，不还原为
+    tool_calls+tool。
+    """
+    return model_supports_feature(model_id, "tool_call")
+
+
+def model_structured_output_mode(model_id):
+    """返回模型可用的结构化输出方式：'json_schema' / 'json_object' / None。
+
+    与 tool_call 同语义：json_schema/json_object 缺省均按支持处理，仅显式配置
+    false 才视为不支持；两种方式都支持时优先返回 json_schema。供无 UI 配置项的
+    节点（如意图识别）在运行时自动选择结构化方式。
+    """
+    if model_supports_feature(model_id, "json_schema"):
+        return "json_schema"
+    if model_supports_feature(model_id, "json_object"):
+        return "json_object"
+    return None
+
+
+def build_response_format(response_format_type, json_schema=None):
+    """按结构化输出方式构造提交给大模型的 response_format 参数。
+
+    :param response_format_type: 'json_schema' / 'json_object'，其他值（含 none/空）不启用
+    :param json_schema: json_schema 方式下用户编写的 schema 定义（JSON 字符串或对象）；
+                        允许直接传完整的 response_format 结构（顶层含 type=json_schema/json_object）
+    :return: response_format dict；不启用或内容非法时返回 None（调用方跳过该参数）
+    """
+    if response_format_type == "json_object":
+        return {"type": "json_object"}
+    if response_format_type != "json_schema" or not json_schema:
+        return None
+    schema = json_schema
+    if isinstance(schema, str):
+        try:
+            schema = json.loads(schema)
+        except (TypeError, ValueError):
+            return None
+    if not isinstance(schema, dict):
+        return None
+    return {
+        "type": "json_schema",
+        "json_schema": schema,
+    }
 
 
 def expand_tool_calls_messages(messages, supports_tool_call=True):

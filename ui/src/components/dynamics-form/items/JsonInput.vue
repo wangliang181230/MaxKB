@@ -10,34 +10,41 @@
       :autofocus="true"
     />
     <div class="function-CodemirrorEditor__format">
-      <el-button text type="info" @click="format" class="magnify">
-        <el-icon><DocumentChecked /></el-icon>
+      <el-button text class="json-input__action" @click="format">
+        <el-icon size="16"><DocumentChecked /></el-icon>
       </el-button>
     </div>
     <div class="function-CodemirrorEditor__footer">
-      <el-button text type="info" @click="openCodemirrorDialog" class="magnify">
+      <el-button text class="json-input__action" @click="openCodemirrorDialog">
         <AppIcon iconName="app-magnify" style="font-size: 16px"></AppIcon>
       </el-button>
     </div>
     <!-- Codemirror 弹出层 -->
     <el-dialog
       v-model="dialogVisible"
-      :title="$t('dynamicsForm.default.label')"
+      :title="title || $t('dynamicsForm.default.label')"
       append-to-body
       fullscreen
     >
-      <Codemirror
-        v-model="cloneContent"
-        :extensions="extensions"
-        :style="codemirrorStyle"
-        :tab-size="4"
-        :autofocus="true"
-        style="
-          height: calc(100vh - 160px) !important;
-          border: 1px solid #bbbfc4;
-          border-radius: 4px;
-        "
-      />
+      <div class="function-CodemirrorEditor__dialog">
+        <Codemirror
+          v-model="cloneContent"
+          :extensions="extensions"
+          :style="codemirrorStyle"
+          :tab-size="4"
+          :autofocus="true"
+          style="
+            height: calc(100vh - 160px) !important;
+            border: 1px solid #bbbfc4;
+            border-radius: 4px;
+          "
+        />
+        <div class="function-CodemirrorEditor__format">
+          <el-button text class="json-input__action" @click="format_dialog">
+            <el-icon size="16"><DocumentChecked /></el-icon>
+          </el-button>
+        </div>
+      </div>
       <template #footer>
         <div class="dialog-footer mt-24">
           <el-button type="primary" @click="submitDialog"> {{ $t('common.confirm') }}</el-button>
@@ -53,7 +60,10 @@ import { Codemirror } from 'vue-codemirror'
 import { linter } from '@codemirror/lint'
 import { computed, ref, watch } from 'vue'
 import { t } from '@/locales'
-const props = withDefaults(defineProps<{ modelValue?: any }>(), { modelValue: () => {} })
+const props = withDefaults(defineProps<{ modelValue?: any; title?: string }>(), {
+  modelValue: () => ({}),
+  title: '',
+})
 const emit = defineEmits(['update:modelValue'])
 
 const cache_model_value_str = ref<string>()
@@ -78,6 +88,10 @@ const model_value = computed({
   get: () => {
     if (cache_model_value_str.value) {
       return cache_model_value_str.value
+    }
+    // 外部传入原始 JSON 文本（如默认模板，含重复占位键）时直接展示，不做对象化转换
+    if (typeof props.modelValue === 'string') {
+      return props.modelValue
     }
     return JSON.stringify(props.modelValue, null, 4)
   },
@@ -118,6 +132,13 @@ const format = () => {
   } catch (e) {}
 }
 
+// 全屏弹窗内没有 model_value 缓存通道，直接对编辑中的文本格式化
+const format_dialog = () => {
+  try {
+    cloneContent.value = JSON.stringify(JSON.parse(cloneContent.value), null, 4)
+  } catch (e) {}
+}
+
 function submitDialog() {
   model_value.value = cloneContent.value
   dialogVisible.value = false
@@ -155,5 +176,52 @@ defineExpose({ validate_rules: validate_rules })
   position: absolute;
   top: 10px;
   right: 10px;
+}
+.function-CodemirrorEditor__dialog {
+  position: relative;
+}
+// oneDark 深色底上默认滚动条又粗又突兀，统一改细、圆角、半透白（弹窗 append-to-body
+// 挂在 body 下，故 __dialog 也单独命中）
+.function-CodemirrorEditor .cm-scroller,
+.function-CodemirrorEditor__dialog .cm-scroller {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+
+  &::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  &::-webkit-scrollbar-track,
+  &::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.22);
+    border-radius: 4px;
+
+    &:hover {
+      background: rgba(255, 255, 255, 0.38);
+    }
+  }
+}
+// 按钮悬浮在 oneDark 深色编辑器背景上，el-button 默认的 info 灰色对比度不够，
+// 改用浅色并在 hover 时加半透亮底块突出可点击区域（含全屏弹窗内的格式化按钮）
+.function-CodemirrorEditor .json-input__action.el-button,
+.function-CodemirrorEditor__dialog .json-input__action.el-button {
+  color: #dadee6;
+  background-color: rgba(255, 255, 255, 0.08);
+  border-radius: 4px;
+
+  &:hover,
+  &:focus {
+    color: #ffffff;
+    background-color: rgba(255, 255, 255, 0.2);
+  }
+
+  &:active {
+    background-color: rgba(255, 255, 255, 0.28);
+  }
 }
 </style>

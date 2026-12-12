@@ -90,6 +90,8 @@ export default {
     supports: {
       title: 'Supported Features',
       tool_call: 'Tool Calling',
+      json_schema: 'JSON Schema',
+      json_object: 'JSON Object',
     },
   },
   download: {

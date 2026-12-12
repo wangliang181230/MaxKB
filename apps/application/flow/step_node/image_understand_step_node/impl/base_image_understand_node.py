@@ -11,7 +11,7 @@ from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, AI
 from django.utils.translation import gettext_lazy as _
 from application.flow.i_step_node import NodeResult, INode
 from application.flow.step_node.image_understand_step_node.i_image_understand_node import IImageUnderstandNode
-from application.flow.tools import Reasoning, get_message_io_tokens, expand_tool_calls_messages, model_supports_tool_call
+from application.flow.tools import Reasoning, get_message_io_tokens, expand_tool_calls_messages, model_supports_tool_call, build_response_format
 from common.utils.common import normalize_uuid
 from knowledge.models import File
 from models_provider.tools import get_model_instance_by_model_workspace_id
@@ -53,6 +53,11 @@ def write_context_stream(node_variable: Dict, workflow_variable: Dict, node: INo
     # 分次下发（如先 input 后 output），只取最后一个非空块会漏计，逐个累加才等于真实用量。
     total_in = 0
     total_out = 0
+    # 结构化输出时，展示层的回答包一层 markdown json 代码块，前端按代码块渲染；
+    # 节点上下文与聊天记录里的 answer 仍是原始 JSON，下游引用、二次解析不受影响
+    is_json_markdown = node.context.get('response_format_type') in ('json_object', 'json_schema')
+    # 首个回答分片到达时才补开围栏，避免思考阶段先渲染出一个空代码块
+    markdown_opened = False
 
     for chunk in response:
         if workflow.is_the_task_interrupted():
@@ -76,6 +81,10 @@ def write_context_stream(node_variable: Dict, workflow_variable: Dict, node: INo
             reasoning_content_chunk = ''
         reasoning_content += reasoning_content_chunk
 
+        if is_json_markdown and not markdown_opened and content_chunk:
+            markdown_opened = True
+            yield {'content': '```json\n', 'reasoning_content': ''}
+
         # 处理 chunk.content 为 list 的情况
         if isinstance(chunk.content, list):
             for chunk_item in chunk.content:
@@ -98,6 +107,8 @@ def write_context_stream(node_variable: Dict, workflow_variable: Dict, node: INo
     yield {'content': reasoning_chunk.get('content'),
            'reasoning_content': reasoning_content_chunk if model_setting.get('reasoning_content_enable',
                                                                              False) else ''}
+    if markdown_opened:
+        yield {'content': '\n```', 'reasoning_content': ''}
     _write_context(node_variable, workflow_variable, node, workflow, answer, reasoning_content, (total_in, total_out))
 
 
@@ -153,6 +164,7 @@ class BaseImageUnderstandNode(IImageUnderstandNode):
     def save_context(self, details, workflow_manage):
         self.context['answer'] = details.get('answer')
         self.context['question'] = details.get('question')
+        self.context['response_format_type'] = details.get('response_format_type', 'none')
         self.context['exception_message'] = details.get('err_message')
         if self.node_params.get('is_result', False):
             self.answer_text = details.get('answer')
@@ -163,6 +175,8 @@ class BaseImageUnderstandNode(IImageUnderstandNode):
                 image,
                 model_id_type=None, model_id_reference=None,
                 model_setting=None,
+                response_format_type='none',
+                response_format_schema=None,
                 **kwargs) -> NodeResult:
         if model_setting is None:
             model_setting = {'reasoning_content_enable': False, 'reasoning_content_end': '</think>',
@@ -207,16 +221,21 @@ class BaseImageUnderstandNode(IImageUnderstandNode):
         self.context['message_list'] = message_list
         self.generate_context_image(image)
         self.context['dialogue_type'] = dialogue_type
+        # 结构化输出：按节点配置生成 response_format，schema 非法时自动降级不传
+        response_format = build_response_format(response_format_type, response_format_schema)
+        # 记录本次实际生效的结构化输出方式（schema 非法被降级时为 none），供展示层与执行详情使用
+        self.context['response_format_type'] = response_format.get('type') if response_format else 'none'
+        call_kwargs = {'response_format': response_format} if response_format else {}
         # 归还链接到连接池
         self._token_count_model = image_model
         connection.close()
         if stream:
-            r = image_model.stream(message_list)
+            r = image_model.stream(message_list, **call_kwargs)
             return NodeResult({'result': r, 'message_list': message_list,
                                'history_message': history_message, 'question': question.content}, {},
                               _write_context=write_context_stream)
         else:
-            r = image_model.invoke(message_list)
+            r = image_model.invoke(message_list, **call_kwargs)
             return NodeResult({'result': r, 'message_list': message_list,
                                'history_message': history_message, 'question': question.content}, {},
                               _write_context=write_context)
@@ -375,6 +394,7 @@ class BaseImageUnderstandNode(IImageUnderstandNode):
                                     'history_message') is not None else [])],
             'question': self.context.get('question'),
             'answer': self.context.get('answer'),
+            'response_format_type': self.context.get('response_format_type'),
             'reasoning_content': self.context.get('reasoning_content'),
             'type': self.node.type,
             'message_tokens': self.context.get('message_tokens'),

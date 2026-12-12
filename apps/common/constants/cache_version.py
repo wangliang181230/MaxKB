@@ -41,6 +41,9 @@ class Cache_Version(Enum):
 
     TOOL_WORKFLOW_EXECUTE = "TOOL_WORKFLOW_EXECUTE", lambda key: key
 
+    # 模型配置（config.supports 里的能力标记）
+    MODEL_CONFIG = "MODEL:CONFIG", lambda model_id: model_id
+
     def get_version(self):
         return self.value[0]
 

@@ -82,6 +82,8 @@ export default {
     supports: {
       title: '支持的功能',
       tool_call: '工具调用',
+      json_schema: 'JSON Schema',
+      json_object: 'JSON Object',
     },
   },
   download: {

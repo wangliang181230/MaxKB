@@ -567,6 +567,48 @@
             </div>
           </div>
         </el-card>
+        <!-- 结构化输出：仅当所选模型支持 json_schema/json_object 任一时展示 -->
+        <el-form-item v-if="structured_output_options.length > 0">
+          <template #label>
+            <div class="flex align-center">
+              <div class="mr-4">
+                <span>{{ $t('workflow.nodes.aiChatNode.structuredOutput.label') }}</span>
+              </div>
+              <el-tooltip effect="dark" placement="right" popper-class="max-w-220">
+                <template #content>
+                  {{ $t('workflow.nodes.aiChatNode.structuredOutput.tooltip') }}
+                </template>
+                <AppIcon iconName="app-warning" class="app-warning-icon"></AppIcon>
+              </el-tooltip>
+            </div>
+          </template>
+          <el-select
+            v-model="response_format_type"
+            :teleported="false"
+            class="w-full"
+            @wheel="wheel"
+          >
+            <el-option
+              :label="$t('workflow.nodes.aiChatNode.structuredOutput.none')"
+              value="none"
+            />
+            <el-option
+              v-for="opt in structured_output_options"
+              :key="opt"
+              :label="opt === 'json_schema' ? 'JSON Schema' : 'JSON Object'"
+              :value="opt"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item
+          v-if="response_format_type === 'json_schema'"
+          :label="$t('workflow.nodes.aiChatNode.structuredOutput.schemaLabel')"
+        >
+          <JsonInput
+            v-model="chat_data.response_format_schema"
+            :title="$t('workflow.nodes.aiChatNode.structuredOutput.schemaLabel')"
+          />
+        </el-form-item>
 
         <el-form-item @click.prevent>
           <template #label>
@@ -640,7 +682,7 @@ import NodeContainer from '@/workflow/common/NodeContainer.vue'
 import DefaultModelDisplay from '@/workflow/common/DefaultModelDisplay.vue'
 import NodeCascader from '@/workflow/common/NodeCascader.vue'
 import type { FormInstance } from 'element-plus'
-import { ref, computed, onMounted, inject, reactive } from 'vue'
+import { ref, computed, onMounted, inject, reactive, watch } from 'vue'
 import { isLastNode } from '@/workflow/common/data'
 import AIModeParamSettingDialog from '@/views/application/component/AIModeParamSettingDialog.vue'
 import GeneratePromptDialog from '@/views/application/component/GeneratePromptDialog.vue'
@@ -656,6 +698,8 @@ import { relatedObject } from '@/utils/array.ts'
 import { WorkflowMode } from '@/enums/application'
 import ApplicationDialog from '@/views/application/component/ApplicationDialog.vue'
 import { fileTooltip } from '@/workflow/common/data.ts'
+import JsonInput from '@/components/dynamics-form/items/JsonInput.vue'
+import { default_json_schema_template } from '@/workflow/common/json-schema-template'
 const workflowMode = (inject('workflowMode') as WorkflowMode) || WorkflowMode.Application
 const getResourceDetail = inject('getResourceDetail') as any
 const route = useRoute()
@@ -674,9 +718,10 @@ const current_model_id = computed(() => {
   return chat_data.value.model_id
 })
 
-// 模型是否支持工具调用：与后端 model_supports_tool_call 语义一致——缺省一律按支持处理，
-// 仅当模型 config.supports.tool_call 显式为 false 时才不支持。reference 模式无法确定具体模型，按支持处理（后端仍会门控）。
-const supports_tool_call = computed(() => {
+// 读取当前选中模型的 config.supports.<feature>：与后端 model_supports_feature 语义一致——
+// 缺省一律按支持处理，仅显式配置为 false 才不支持。reference 模式无法确定具体模型，
+// default 未配置/模型不在列表中时，也按支持处理（后端仍会门控）。
+const supports_feature = (feature: string) => {
   if (chat_data.value.model_id_type === 'reference') {
     return true
   }
@@ -692,14 +737,26 @@ const supports_tool_call = computed(() => {
   }
   const config = model.config && typeof model.config === 'object' ? model.config : {}
   const supports = config.supports && typeof config.supports === 'object' ? config.supports : {}
-  if ('tool_call' in supports) {
-    const value = supports.tool_call
-    if (typeof value === 'string') {
-      return value.trim().toLowerCase() !== 'false'
-    }
-    return !!value
+  const value = feature in supports ? supports[feature] : true
+  if (typeof value === 'string') {
+    return value.trim().toLowerCase() !== 'false'
   }
-  return true
+  return !!value
+}
+
+// 模型是否支持工具调用：不支持时历史卡片按原样提交，且工具配置区域禁用
+const supports_tool_call = computed(() => supports_feature('tool_call'))
+
+// 模型支持的结构化输出方式（json_schema 在前），两种都不支持时隐藏配置项
+const structured_output_options = computed(() => {
+  const options: string[] = []
+  if (supports_feature('json_schema')) {
+    options.push('json_schema')
+  }
+  if (supports_feature('json_object')) {
+    options.push('json_object')
+  }
+  return options
 })
 const {
   params: { id },
@@ -768,6 +825,8 @@ const form = {
   temperature: null,
   max_tokens: null,
   dialogue_type: 'WORKFLOW',
+  response_format_type: 'none',
+  response_format_schema: {},
   model_setting: {
     reasoning_content_start: '<think>',
     reasoning_content_end: '</think>',
@@ -790,6 +849,9 @@ const chat_data = computed({
       }
       if (!props.nodeModel.properties.node_data.model_id_reference) {
         set(props.nodeModel.properties.node_data, 'model_id_reference', [])
+      }
+      if (!props.nodeModel.properties.node_data.response_format_type) {
+        set(props.nodeModel.properties.node_data, 'response_format_type', 'none')
       }
       return props.nodeModel.properties.node_data
     } else {
@@ -1026,6 +1088,51 @@ function refreshLongTermConfig() {
   }
 }
 props.nodeModel.graphModel.eventCenter.on('refreshLongTermConfig', refreshLongTermConfig)
+
+// 结构化输出方式用组件本地 ref 再同步回 node_data：LogicFlow 节点的 properties 不走
+// Vue 响应式通道时，直接 v-model 到 node_data 无法触发下方 schema 输入框的联动渲染
+const response_format_type = ref<string>(chat_data.value.response_format_type || 'none')
+// 判断 schema 是否未填写（空对象/空文本/缺失）
+const is_schema_empty = (schema: any) =>
+  !schema ||
+  (typeof schema === 'object' && Object.keys(schema).length === 0) ||
+  (typeof schema === 'string' && !schema.trim())
+// 选择 json_schema 且输入框为空时，预填默认模板便于用户在此基础上修改
+const ensure_schema_template = () => {
+  if (
+    response_format_type.value === 'json_schema' &&
+    is_schema_empty(props.nodeModel.properties.node_data?.response_format_schema)
+  ) {
+    set(
+      props.nodeModel.properties.node_data,
+      'response_format_schema',
+      default_json_schema_template(),
+    )
+  }
+}
+watch(response_format_type, (val) => {
+  set(props.nodeModel.properties.node_data, 'response_format_type', val)
+  ensure_schema_template()
+})
+// 已保存节点重新打开时，json_schema 模式下同样补齐空模板
+ensure_schema_template()
+watch(
+  () => props.nodeModel.properties.node_data?.response_format_type,
+  (val) => {
+    const next = val || 'none'
+    if (next !== response_format_type.value) {
+      response_format_type.value = next
+    }
+  },
+)
+
+// 切换模型后，若已选的结构化方式不再被支持，重置为不启用
+watch(structured_output_options, (options) => {
+  const type = response_format_type.value
+  if (type && type !== 'none' && !options.includes(type)) {
+    response_format_type.value = 'none'
+  }
+})
 
 onMounted(() => {
   getSelectModel()

@@ -198,6 +198,12 @@ export default {
       think: '思考过程',
       historyMessage: '历史聊天记录',
       notSupportToolCall: '当前大模型不支持工具调用',
+      structuredOutput: {
+        label: '结构化输出',
+        tooltip: '要求大模型按所选结构化方式输出 JSON，仅在模型支持时可选。',
+        none: '不启用',
+        schemaLabel: 'JSON Schema 定义',
+      },
     },
     searchKnowledgeNode: {
       label: '知识库检索',
@@ -664,4 +670,18 @@ export default {
   PromptTemplatePlaceholder: '提示词模板，可以引用系统中的变量：如',
   initiator: '发起人',
   abnormalInformation: '异常信息',
+  jsonSchemaTemplate: {
+    name: '输出数据的名称',
+    description: '输出数据的描述',
+    schemaDescription: '一个 JSON Schema 示例',
+    fieldStr: '字符串字段示例',
+    fieldNumber: '数值字段示例',
+    fieldInteger: '整数字段示例',
+    fieldBoolean: '布尔字段示例',
+    fieldObject1: '对象字段示例',
+    fieldObject2: '属性自由扩展的对象字段示例',
+    fieldObject3: '属性自由扩展但限制值类型的对象字段示例',
+    fieldArray: '数组字段示例',
+    arrayItem: '数组项示例',
+  },
 }

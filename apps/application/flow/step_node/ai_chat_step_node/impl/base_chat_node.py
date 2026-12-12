@@ -31,7 +31,7 @@ from tools.models import Tool, ToolType
 from application.flow.common import WorkflowMode
 from application.flow.i_step_node import INode, NodeResult
 from application.flow.step_node.ai_chat_step_node.i_chat_node import IChatNode
-from application.flow.tools import Reasoning, get_tools, mcp_response_generator, get_message_io_tokens, expand_tool_calls_messages, model_supports_tool_call
+from application.flow.tools import Reasoning, get_tools, mcp_response_generator, get_message_io_tokens, expand_tool_calls_messages, model_supports_tool_call, build_response_format
 from application.models import Application, ApplicationAccessToken, ApplicationApiKey
 
 
@@ -87,6 +87,11 @@ def write_context_stream(node_variable: Dict, workflow_variable: Dict, node: INo
     # ToolMessage 透传，因此 mcp_output_enable 开关、tool_id 匹配失败等都不会造成丢失。
     total_in = 0
     total_out = 0
+    # 结构化输出时，展示层的回答包一层 markdown json 代码块，前端按代码块渲染；
+    # 节点上下文与聊天记录里的 answer 仍是原始 JSON，下游引用、二次解析不受影响
+    is_json_markdown = node.context.get("response_format_type") in ("json_object", "json_schema")
+    # 首个回答分片到达时才补开围栏，避免思考阶段先渲染出一个空代码块
+    markdown_opened = False
 
     for chunk in response:
         if workflow.is_the_task_interrupted():
@@ -107,6 +112,9 @@ def write_context_stream(node_variable: Dict, workflow_variable: Dict, node: INo
             reasoning_content_chunk = chunk.additional_kwargs.get("reasoning_content", "")
         else:
             reasoning_content_chunk = reasoning_chunk.get("reasoning_content")
+        if is_json_markdown and not markdown_opened and content_chunk:
+            markdown_opened = True
+            yield {"content": "```json\n", "reasoning_content": ""}
         answer_chunks.append(content_chunk)
         if reasoning_content_chunk is None:
             reasoning_content_chunk = ""
@@ -127,6 +135,8 @@ def write_context_stream(node_variable: Dict, workflow_variable: Dict, node: INo
         "content": reasoning_chunk.get("content"),
         "reasoning_content": reasoning_content_chunk if model_setting.get("reasoning_content_enable", False) else "",
     }
+    if markdown_opened:
+        yield {"content": "\n```", "reasoning_content": ""}
     answer = "".join(answer_chunks)
     reasoning_content = "".join(reasoning_content_chunks)
     _write_context(
@@ -198,6 +208,7 @@ class BaseChatNode(IChatNode):
         self.context["answer"] = details.get("answer")
         self.context["question"] = details.get("question")
         self.context["reasoning_content"] = details.get("reasoning_content")
+        self.context["response_format_type"] = details.get("response_format_type", "none")
         self.context["exception_message"] = details.get("err_message")
         if self.node_params.get("is_result", False):
             self.answer_text = details.get("answer")
@@ -225,6 +236,8 @@ class BaseChatNode(IChatNode):
         application_ids=None,
         skill_tool_ids=None,
         mcp_output_enable=True,
+        response_format_type='none',
+        response_format_schema=None,
         **kwargs,
     ) -> NodeResult:
         if dialogue_type is None:
@@ -256,6 +269,8 @@ class BaseChatNode(IChatNode):
                 "reasoning_content_start": "<think>",
             }
         self.context["model_setting"] = model_setting
+        # 本次调用实际生效的结构化输出方式，绑定工具的 MCP 路径不套用（保持 none）
+        self.context["response_format_type"] = "none"
         workspace_id = self.workflow_manage.get_body().get("workspace_id")
         chat_model = get_model_instance_by_model_workspace_id(model_id, workspace_id, **(model_params_setting or {}))
         self._token_count_model = chat_model
@@ -323,17 +338,23 @@ class BaseChatNode(IChatNode):
         if mcp_result:
             return mcp_result
         message_list = [SystemMessage(system)] + message_list
+        # 结构化输出：按节点配置生成 response_format，仅在直接对话路径提交（绑定工具的 MCP
+        # 工具调用循环与强制结构化输出互斥，工具路径不传）；schema 非法时自动降级不传
+        response_format = build_response_format(response_format_type, response_format_schema)
+        # schema 非法被降级时记为 none，展示层据此决定是否包 markdown 代码块
+        self.context["response_format_type"] = response_format.get("type") if response_format else "none"
+        call_kwargs = {"response_format": response_format} if response_format else {}
         # 归还链接到连接池
         connection.close()
         if stream:
-            r = chat_model.stream(message_list)
+            r = chat_model.stream(message_list, **call_kwargs)
             return NodeResult(
                 {"result": r, "message_list": message_list, "question": question.content},
                 {},
                 _write_context=write_context_stream,
             )
         else:
-            r = chat_model.invoke(message_list)
+            r = chat_model.invoke(message_list, **call_kwargs)
             return NodeResult(
                 {
                     "result": r,
@@ -696,6 +717,7 @@ class BaseChatNode(IChatNode):
             "history_message": self.context.get("history_message"),
             "question": self.context.get("question"),
             "answer": self.context.get("answer"),
+            "response_format_type": self.context.get("response_format_type"),
             "reasoning_content": self.context.get("reasoning_content"),
             "enableException": self.node.properties.get("enableException"),
             "type": self.node.type,

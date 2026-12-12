@@ -197,6 +197,12 @@ export default {
       think: 'Thinking Process',
       historyMessage: 'Historical chat records',
       notSupportToolCall: 'The current model does not support tool calling; tool configuration is disabled',
+      structuredOutput: {
+        label: 'Structured Output',
+        tooltip: 'Require the model to output JSON in the selected structured format. Only available when the model supports it.',
+        none: 'Disabled',
+        schemaLabel: 'JSON Schema Definition',
+      },
     },
     searchKnowledgeNode: {
       label: 'Knowledge Retrieval',
@@ -673,4 +679,18 @@ Note:
   PromptTemplatePlaceholder: 'Prompt Template, can reference variables in the system, such as',
   initiator: 'Iniiator',
   abnormalInformation: 'Abnormal Information',
+  jsonSchemaTemplate: {
+    name: 'Name of output data',
+    description: 'Description of output data',
+    schemaDescription: 'An example of json schema',
+    fieldStr: 'Example of string field',
+    fieldNumber: 'Example of number field',
+    fieldInteger: 'Example of integer field',
+    fieldBoolean: 'Example of boolean field',
+    fieldObject1: 'Example of object field',
+    fieldObject2: 'Example of an object field with free attributes',
+    fieldObject3: 'Example of an object field with free attributes but limited value types',
+    fieldArray: 'Example of array field',
+    arrayItem: 'Example of array item',
+  },
 }

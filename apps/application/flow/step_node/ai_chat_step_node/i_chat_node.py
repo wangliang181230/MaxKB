@@ -49,6 +49,13 @@ class ChatNodeSerializer(serializers.Serializer):
                                            label=_("Skill IDs"), )
     mcp_output_enable = serializers.BooleanField(required=False, default=True, label=_("Whether to enable MCP output"))
 
+    # 结构化输出方式：none/json_object/json_schema，缺省不启用
+    response_format_type = serializers.CharField(required=False, allow_blank=True, allow_null=True, default='none',
+                                                 label=_("Structured output type"))
+    # json_schema 方式下的 schema 定义（JSON 对象）
+    response_format_schema = serializers.JSONField(required=False, allow_null=True,
+                                                   label=_("JSON Schema definition"))
+
     video_list = serializers.ListField(required=False, label=_("video"))
 
     image_list = serializers.ListField(required=False, label=_("picture"))
@@ -88,5 +95,7 @@ class IChatNode(INode):
                 application_ids=None,
                 skill_tool_ids=None,
                 mcp_output_enable=True,
+                response_format_type='none',
+                response_format_schema=None,
                 **kwargs) -> NodeResult:
         pass

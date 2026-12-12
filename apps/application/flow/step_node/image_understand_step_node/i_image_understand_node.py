@@ -33,6 +33,13 @@ class ImageUnderstandNodeSerializer(serializers.Serializer):
     model_setting = serializers.DictField(required=False,
                                           label='Model settings')
 
+    # 结构化输出方式：none/json_object/json_schema，缺省不启用
+    response_format_type = serializers.CharField(required=False, allow_blank=True, allow_null=True, default='none',
+                                                 label=_("Structured output type"))
+    # json_schema 方式下的 schema 定义（JSON 对象）
+    response_format_schema = serializers.JSONField(required=False, allow_null=True,
+                                                   label=_("JSON Schema definition"))
+
 
 class IImageUnderstandNode(INode):
     type = 'image-understand-node'
@@ -59,5 +66,7 @@ class IImageUnderstandNode(INode):
                 image,
                 model_id_type=None, model_id_reference=None,
                 model_setting=None,
+                response_format_type='none',
+                response_format_schema=None,
                 **kwargs) -> NodeResult:
         pass

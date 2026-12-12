@@ -43,8 +43,9 @@ class Model(AppModelMixin):
 
     model_params_form = models.JSONField(verbose_name="模型参数配置", default=list)
 
-    # 模型功能配置，记录该模型支持的能力，如 {"supports": {"tool_call": true}} 表示支持工具调用。
-    # 供 AI 对话等节点判断能否把历史 <tool_calls_render> 卡片还原成标准 tool_calls + tool 消息。
+    # 模型功能配置，记录该模型支持的能力，如 {"supports": {"tool_call": true, "json_schema": true, "json_object": true}}。
+    # tool_call 供 AI 对话等节点判断能否把历史 <tool_calls_render> 卡片还原成标准 tool_calls + tool 消息；
+    # json_schema / json_object 标记模型支持的结构化输出（response_format）方式，供节点界面与运行时代码判定。
     config = models.JSONField(verbose_name="模型功能配置", default=dict, blank=True)
     workspace_id = models.CharField(max_length=64, verbose_name="工作空间id", default="default", db_index=True)
 

@@ -13,7 +13,9 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from application.flow.i_step_node import INode, NodeResult
 from application.flow.step_node.intent_node.i_intent_node import IIntentNode
-from application.flow.tools import Reasoning, get_message_io_tokens, expand_tool_calls_messages, model_supports_tool_call
+from application.flow.tools import Reasoning, get_message_io_tokens, expand_tool_calls_messages, \
+    model_supports_tool_call, build_response_format, model_structured_output_mode, model_supports_feature
+from common.utils.logger import maxkb_logger
 from knowledge.models import File
 from models_provider.models import Model
 from models_provider.tools import get_model_instance_by_model_workspace_id, get_model_credential
@@ -21,6 +23,11 @@ from .prompt_template import DEFAULT_PROMPT_TEMPLATE
 
 # 分类模板中已知的占位符，用于安全单遍替换（替代易报错的 str.format）
 _PLACEHOLDER_PATTERN = re.compile(r'\{(classification_list|user_input|output_json)\}')
+
+# 用户在系统提示词里删掉了 {output_json} 占位符（输出结构改由提示词自行描述）时，节点自动生成的
+# schema 会与提示词要求相互冲突（strict 模式还会拒绝提示词里的额外字段），此时改用 json_object
+# 只约束合法 JSON，把结构交给提示词决定。
+_OUTPUT_JSON_PLACEHOLDER = '{output_json}'
 
 # 历史保存的模板中的「用户输入」段落需从系统提示词中整段移除（用户输入现单独作为 HumanMessage 发送），
 # 兼容中英繁三种标题，如：## User Input\n{user_input}\n\n
@@ -103,6 +110,8 @@ class BaseIntentNode(IIntentNode):
         self.context['user_input'] = user_input
 
         # 构建分类提示词（系统提示词，仅含分类指令，不含用户输入）
+        # 用户是否自行指定了输出 JSON 格式，需在参数注入前按原始模板判断（渲染后的内容会误判）
+        prompt_specify_json = self.prompt_specify_json_format(prompt_template)
         prompt_template = self.workflow_manage.generate_prompt(prompt_template) if prompt_template else None
         system_prompt = self.build_classification_prompt(prompt_template, branch, output_reason)
         self.context['system'] = system_prompt
@@ -117,9 +126,35 @@ class BaseIntentNode(IIntentNode):
         )
         self.context['message_list'] = message_list
 
+        # 结构化输出：节点不提供 UI 配置，运行时按模型支持情况自动选择
+        # （json_schema 优先，两者都支持时不用 json_object）
+        structured_output_mode = model_structured_output_mode(model_id)
+        # 系统提示词已自行指定输出 JSON 格式时不再套用自动生成的 schema，改用 json_object
+        # 只约束合法 JSON；该模型不支持 json_object 时保持原有方式
+        if (structured_output_mode == 'json_schema' and prompt_specify_json
+                and model_supports_feature(model_id, 'json_object')):
+            maxkb_logger.warning(
+                f"意图识别节点结构化输出降级：系统提示词自行指定了输出 JSON 格式，不再套用自动生成的 schema，"
+                f"改用 json_object, node_id={self.node.id}, model_id={model_id}"
+            )
+            structured_output_mode = 'json_object'
+        response_format = self.build_intent_response_format(structured_output_mode, output_reason)
+        call_kwargs = {'response_format': response_format} if response_format else {}
+
         # 调用模型进行分类
         try:
-            r = chat_model.invoke(message_list)
+            try:
+                r = chat_model.invoke(message_list, **call_kwargs)
+            except Exception as invoke_err:
+                # 结构化输出导致接口调用失败时（如模型实际不支持 response_format），降级重试
+                if not call_kwargs:
+                    raise
+                maxkb_logger.warning(
+                    f"意图识别节点结构化输出降级：携带 response_format={response_format.get('type')} 调用失败，"
+                    f"去掉该参数重试, node_id={self.node.id}, model_id={model_id}, error: {str(invoke_err)}",
+                    exc_info=True,
+                )
+                r = chat_model.invoke(message_list)
             classification_result = Reasoning('', '')._normalize_content(r.content).strip()
             # 解析分类结果获取分支信息
             matched_branch = self.parse_classification_result(classification_result, branch)
@@ -162,6 +197,35 @@ class BaseIntentNode(IIntentNode):
             if isinstance(message.content, str):
                 message.content = re.sub(r'<form_rander>.*?<\/form_rander>', '', message.content, flags=re.DOTALL)
         return history_message
+
+    @staticmethod
+    def prompt_specify_json_format(prompt_template: str) -> bool:
+        """判断系统提示词中是否自行给出了输出 JSON 的具体格式（未使用 {output_json} 占位符）。"""
+        if not prompt_template:
+            return False
+        return _OUTPUT_JSON_PLACEHOLDER in prompt_template
+
+    @staticmethod
+    def build_intent_response_format(mode, output_reason):
+        """按意图分类的输出结构（classificationId + 可选 reason）构造 response_format"""
+        if mode != 'json_schema':
+            # json_object 方式只要求输出合法 JSON；mode 为 None 时不启用
+            return build_response_format(mode)
+        properties = {'classificationId': {'type': 'integer'}}
+        required = ['classificationId']
+        if output_reason is not False:
+            properties['reason'] = {'type': 'string'}
+            required.append('reason')
+        return build_response_format('json_schema', {
+            "name": "intent_classification",
+            "schema": {
+                "type": "object",
+                "properties": properties,
+                "required": required,
+                "additionalProperties": False
+            },
+            "strict": True,
+        })
 
     def build_classification_prompt(self, prompt_template: str, branch: List[Dict], output_reason: bool) -> str:
         """构建分类系统提示词（不含用户输入，用户输入单独作为 HumanMessage 发送）"""
