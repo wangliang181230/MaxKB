@@ -115,6 +115,12 @@
           <el-checkbox v-model="supports_tool_call">
             {{ $t('views.model.modelForm.supports.tool_call') }}
           </el-checkbox>
+          <el-checkbox v-model="supports_json_schema">
+            {{ $t('views.model.modelForm.supports.json_schema') }}
+          </el-checkbox>
+          <el-checkbox v-model="supports_json_object">
+            {{ $t('views.model.modelForm.supports.json_object') }}
+          </el-checkbox>
         </el-form-item>
       </template>
       <template #afterLabel="{ formfield }">
@@ -220,6 +226,9 @@ const base_form_data = ref<{
 
 // 工具调用开关，仅 LLM、IMAGE、MULTI 类型大模型可维护；绝大多数模型支持，默认勾选
 const supports_tool_call = ref<boolean>(true)
+// 结构化输出（response_format）两种方式开关，语义同工具调用，默认勾选
+const supports_json_schema = ref<boolean>(true)
+const supports_json_object = ref<boolean>(true)
 // 只有 LLM、IMAGE、MULTI 类型的大模型才需要维护“支持的功能”
 const supports_feature_visible = computed(() =>
   ['LLM', 'IMAGE', 'MULTI'].includes(base_form_data.value.model_type),
@@ -335,6 +344,16 @@ const open = (provider: Provider, model: Model) => {
           ok.data.config.supports &&
           ok.data.config.supports.tool_call === false
       )
+      supports_json_schema.value = !(
+        ok.data.config &&
+          ok.data.config.supports &&
+          ok.data.config.supports.json_schema === false
+      )
+      supports_json_object.value = !(
+        ok.data.config &&
+          ok.data.config.supports &&
+          ok.data.config.supports.json_object === false
+      )
       // form_data.value = ok.data.credential
       getModelForm(model.model_name)
     })
@@ -344,6 +363,8 @@ const open = (provider: Provider, model: Model) => {
 const close = () => {
   base_form_data.value = { name: '', model_type: '', model_name: '' }
   supports_tool_call.value = true
+  supports_json_schema.value = true
+  supports_json_object.value = true
   dynamicsFormRef.value?.ruleFormRef?.resetFields()
   credential_form_data.value = {}
   original_credential.value = {}
@@ -360,9 +381,15 @@ const submit = () => {
           modelValue.value.id,
           {
             ...base_form_data.value,
-            // 仅 LLM/IMAGE/MULTI 维护工具调用能力，其他类型不下发该配置
+            // 仅 LLM/IMAGE/MULTI 维护工具调用/结构化输出能力，其他类型不下发该配置
             config: supports_feature_visible.value
-              ? { supports: { tool_call: supports_tool_call.value } }
+              ? {
+                  supports: {
+                    tool_call: supports_tool_call.value,
+                    json_schema: supports_json_schema.value,
+                    json_object: supports_json_object.value,
+                  },
+                }
               : {},
             credential: getCredentialPayload(),
           },

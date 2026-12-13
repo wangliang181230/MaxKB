@@ -13,7 +13,9 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from application.flow.i_step_node import INode, NodeResult
 from application.flow.step_node.intent_node.i_intent_node import IIntentNode
-from application.flow.tools import Reasoning, get_message_io_tokens, expand_tool_calls_messages, model_supports_tool_call
+from application.flow.tools import Reasoning, get_message_io_tokens, expand_tool_calls_messages, \
+    model_supports_tool_call, build_response_format, model_structured_output_mode
+from common.utils.logger import maxkb_logger
 from knowledge.models import File
 from models_provider.models import Model
 from models_provider.tools import get_model_instance_by_model_workspace_id, get_model_credential
@@ -25,8 +27,66 @@ _PLACEHOLDER_PATTERN = re.compile(r'\{(classification_list|user_input|output_jso
 # 历史保存的模板中的「用户输入」段落需从系统提示词中整段移除（用户输入现单独作为 HumanMessage 发送），
 # 兼容中英繁三种标题，如：## User Input\n{user_input}\n\n
 _USER_INPUT_SECTION_PATTERN = re.compile(
-    r'##\s*(?:User Input|用户输入|用戶輸入)\s*\n\s*\{user_input\}\s*\n+'
+    r'##\s*(?:User Input|用户输入|用戶輸入)\s*\r?\n\s*\{user_input\}\s*(\r?\n)+'
 )
+
+# 套用 json_schema 时，输出结构已由 schema 强约束，模板中的「回复要求」「限制」两段属于冗余说明，
+# 需从系统提示词中整段移除（含 {output_json} 占位符与「请勿以文本形式回复」等约束）。
+# 按二级标题切分段落，标题兼容英文、简体中文、繁体中文，如：
+# ## 回复要求\n- 回复内容必须以JSON格式返回。\n{output_json}\n\n## 限制\n- 请勿以文本形式回复。
+# 标题关键词后必须是行尾或分隔符（(?![0-9A-Za-z一-鿿])），避免把用户自定义的
+# “## 回复要求补充说明”“## Limitations”“## 限制条件”等同前缀段落误判为模板段落删掉
+_SECTION_HEADER_PATTERN = re.compile(r'(?=^##\s)', re.MULTILINE)
+_REPLY_REQUIREMENT_HEADER_PATTERN = re.compile(
+    r'^##\s*(?:Reply\s*?Requirements?|回复要求|回覆要求)(?![0-9A-Za-z\u4e00-\u9fff])', re.IGNORECASE
+)
+_LIMIT_HEADER_PATTERN = re.compile(
+    r'^##\s*(?:Limits?|限制)(?![0-9A-Za-z\u4e00-\u9fff])', re.IGNORECASE
+)
+
+# 套用 json_schema 时，分类数据已经由 classificationId 的 enum + description 传给模型，模板中的
+# 「候选分类列表」段属于冗余说明，需连同标题行一起移除。不枚举各语言措辞：只要占位符单独成行，
+# 且上一行是为包含“列表”或“list”的标题行（如：候选分类列表 / 候選分類列表 / Candidate classification list），
+# 就一并删除，从而兼容中英繁以及用户自行改写的相应标题
+_CLASSIFICATION_LIST_PATTERN = re.compile(
+    r'(?:^[^\r\n]*(列表|list)[^\r\n]*\r?\n)?^[ \t]*\{classification_list\}[ \t]*(\r?\n)*',
+    re.MULTILINE | re.IGNORECASE,
+)
+
+# 没有历史对话时，模板里「必须更加重视历史对话…」这类指引没有意义（模型根本收不到历史消息），
+# 需从系统提示词中移除。识别条件：整行是被 ** 包裹的列表项，且提到历史对话（历史对话/歷史對話/
+# historical conversation 等），从而兼容三语与用户微调后的措辞；不要求加粗则会误删用户自己
+# 写的业务约束（如“- 用户提到历史订单时归为查询类”），故只处理加粗的固定话风格
+_HISTORY_HINT_PATTERN = re.compile(
+    r'^[ \t]*[-*][ \t]*\*\*[^*\r\n]*'
+    r'(?:'
+    r'历史对话'
+    r'|歷史對話'
+    r'|历史会话'
+    r'|歷史會話'
+    r'|historical\s+(?:conversation|dialogue)'
+    r'|conversation\s+history'
+    r'|chat\s+history'
+    r')'
+    r'[^*\r\n]*\*\*[ \t]*\r?\n?',
+    re.MULTILINE | re.IGNORECASE,
+)
+
+
+def _remove_json_spec_sections(template: str) -> str:
+    """移除默认模板中的「回复要求」段，以及紧随其后的「限制」段。"""
+    sections = _SECTION_HEADER_PATTERN.split(template)
+    drop_indexes = set()
+    for index, section in enumerate(sections):
+        if not _REPLY_REQUIREMENT_HEADER_PATTERN.match(section):
+            continue
+        drop_indexes.add(index)
+        next_index = index + 1
+        if next_index < len(sections) and _LIMIT_HEADER_PATTERN.match(sections[next_index]):
+            drop_indexes.add(next_index)
+    if not drop_indexes:
+        return template
+    return ''.join(section for index, section in enumerate(sections) if index not in drop_indexes).rstrip('\n')
 
 
 def get_default_model_params_setting(model_id):
@@ -66,6 +126,7 @@ class BaseIntentNode(IIntentNode):
         self.context['exception_message'] = details.get('err_message')
         self.context['branch_id'] = details.get('branch_id')
         self.context['category'] = details.get('category')
+        self.context['response_format'] = details.get('response_format')
 
     def execute(self, model_id, prompt_template, dialogue_number, history_chat_record, user_input, branch, output_reason,
                 model_params_setting=None, model_id_type=None, model_id_reference=None, **kwargs) -> NodeResult:
@@ -102,9 +163,24 @@ class BaseIntentNode(IIntentNode):
         # 保存问题到上下文
         self.context['user_input'] = user_input
 
+        # 结构化输出：节点不提供 UI 配置，运行时按模型支持情况自动选择
+        # （支持 json_schema 时优先使用 json_schema，否则退回 json_object）
+        # 分类列表同时用于 schema 的 enum/描述与提示词中的分类列表，只构建一次
+        classification_list = self.build_classification_list(branch)
+        structured_output_mode = model_structured_output_mode(model_id)
+        response_format = self.build_intent_response_format(structured_output_mode, output_reason, classification_list)
+        # 保存最终提交给大模型的 response_format 原值，供执行详情展示（调用失败降级时会被重置）
+        self.context['response_format'] = response_format
+        call_kwargs = {'response_format': response_format} if response_format else {}
+        # 套用 json_schema 时移除模板中的 JSON 格式说明段与分类列表段（输出结构已由 schema 强约束，
+        # 分类数据也已写进 schema）；模型只支持 json_object 或不支持结构化输出时保留原说明
+        use_json_schema = bool(response_format) and response_format.get('type') == 'json_schema'
+
         # 构建分类提示词（系统提示词，仅含分类指令，不含用户输入）
         prompt_template = self.workflow_manage.generate_prompt(prompt_template) if prompt_template else None
-        system_prompt = self.build_classification_prompt(prompt_template, branch, output_reason)
+        system_prompt = self.build_classification_prompt(
+            prompt_template, classification_list, output_reason, use_json_schema, bool(history_message)
+        )
         self.context['system'] = system_prompt
 
         # 用户输入单独作为用户消息（开启视觉时附带图片/视频），与系统提示词拆分
@@ -119,7 +195,32 @@ class BaseIntentNode(IIntentNode):
 
         # 调用模型进行分类
         try:
-            r = chat_model.invoke(message_list)
+            try:
+                r = chat_model.invoke(message_list, **call_kwargs)
+            except Exception as invoke_err:
+                # 结构化输出导致接口调用失败时（如模型实际不支持 response_format），降级重试
+                if not call_kwargs:
+                    raise
+                maxkb_logger.warning(
+                    f"意图识别节点结构化输出降级：携带 response_format={response_format.get('type')} 调用失败，"
+                    f"去掉该参数重试, node_id={self.node.id}, model_id={model_id}, error: {str(invoke_err)}",
+                    exc_info=True,
+                )
+                self.context['response_format'] = None
+                if use_json_schema:
+                    # 输出结构原本由 schema 约束，模板中的「回复要求」与「候选分类列表」段已被移除，
+                    # 去掉 schema 重试时需要还原，否则模型看不到分类项也可能直接以文本回复，导致解析失败
+                    system_prompt = self.build_classification_prompt(
+                        prompt_template, classification_list, output_reason, False, bool(history_message)
+                    )
+                    self.context['system'] = system_prompt
+                    self.context['message_list'] = self.generate_message_list(
+                        system_prompt,
+                        question,
+                        expand_tool_calls_messages(history_message, model_supports_tool_call(model_id)),
+                    )
+                    message_list = self.context['message_list']
+                r = chat_model.invoke(message_list)
             classification_result = Reasoning('', '')._normalize_content(r.content).strip()
             # 解析分类结果获取分支信息
             matched_branch = self.parse_classification_result(classification_result, branch)
@@ -163,19 +264,16 @@ class BaseIntentNode(IIntentNode):
                 message.content = re.sub(r'<form_rander>.*?<\/form_rander>', '', message.content, flags=re.DOTALL)
         return history_message
 
-    def build_classification_prompt(self, prompt_template: str, branch: List[Dict], output_reason: bool) -> str:
-        """构建分类系统提示词（不含用户输入，用户输入单独作为 HumanMessage 发送）"""
-
+    def build_classification_list(self, branch: List[Dict]) -> List[Dict[str, Any]]:
+        """构建意图分类列表：“其他”分支固定为 0 并排在最前，其余分支按声明顺序从 1 开始，
+        与 parse_classification_result 的 ID→分支 映射保持一致"""
         classification_list = []
-
         other_branch = self.find_other_branch(branch)
-        # 添加其他分支
         if other_branch:
             classification_list.append({
                 "classificationId": 0,
                 "content": other_branch.get('content')
             })
-        # 添加正常分支
         classification_id = 1
         for b in branch:
             if not b.get('isOther'):
@@ -184,7 +282,42 @@ class BaseIntentNode(IIntentNode):
                     "content": b['content']
                 })
                 classification_id += 1
+        return classification_list
 
+    @staticmethod
+    def build_intent_response_format(mode, output_reason, classification_list=None):
+        """按意图分类的输出结构（classificationId + 可选 reason）构造 response_format"""
+        if mode != 'json_schema':
+            # json_object 方式只要求输出合法 JSON；mode 为 None 时不启用
+            return build_response_format(mode)
+        classification_id_schema = {'type': 'integer'}
+        # 把分类数据写进 schema：enum 限定可取 ID，description 说明每个 ID 对应的意图内容，
+        # 模型不需要提示词里的分类列表也能完成匹配
+        if classification_list:
+            classification_id_schema['enum'] = [item['classificationId'] for item in classification_list]
+            desc_lines = [f"{item['classificationId']}: {item.get('content')}" for item in classification_list
+                          if item.get('content')]
+            if desc_lines:
+                classification_id_schema['description'] = '\n'.join(desc_lines)
+        properties = {'classificationId': classification_id_schema}
+        required = ['classificationId']
+        if output_reason is not False:
+            properties['reason'] = {'type': 'string', 'maxLength': 20}
+            required.append('reason')
+        return build_response_format('json_schema', {
+            "name": "intent_classification",
+            "strict": True,
+            "schema": {
+                "type": "object",
+                "properties": properties,
+                "required": required,
+                "additionalProperties": False
+            },
+        })
+
+    def build_classification_prompt(self, prompt_template: str, classification_list: List[Dict], output_reason: bool,
+                                    use_json_schema: bool = False, has_history: bool = False) -> str:
+        """构建分类系统提示词（不含用户输入，用户输入单独作为 HumanMessage 发送）"""
         # 构建输出JSON的结构
         reason_field = ',\n"reason": ""' if output_reason is not False else ''
         output_json = f'{{\n"classificationId": 0{reason_field}\n}}'
@@ -197,8 +330,16 @@ class BaseIntentNode(IIntentNode):
             'user_input': '',
         }
         template = prompt_template or DEFAULT_PROMPT_TEMPLATE
-        # 先移除历史模板中的「用户输入」整段，再将剩余占位符安全替换
+        # 先移除历史模板中的「用户输入」整段；
+        # 没有历史消息时移除重视历史对话的那条固定指引；
+        # 套用 json_schema 时再移除「回复要求」「限制」两段和「候选分类列表」段（分类数据已在 schema 里），
+        # 最后将剩余占位符安全替换
         template = _USER_INPUT_SECTION_PATTERN.sub('', template)
+        if not has_history:
+            template = _HISTORY_HINT_PATTERN.sub('', template)
+        if use_json_schema:
+            template = _remove_json_spec_sections(template)
+            template = _CLASSIFICATION_LIST_PATTERN.sub('', template)
         return _PLACEHOLDER_PATTERN.sub(lambda m: values.get(m.group(1), m.group(0)), template)
 
     def generate_message_list(self, system: str, question: HumanMessage, history_message):
@@ -406,6 +547,7 @@ class BaseIntentNode(IIntentNode):
             'image_list': self.context.get('image_list'),
             'video_list': self.context.get('video_list'),
             'answer': self.context.get('answer'),
+            'response_format': self.context.get('response_format'),
             'branch_id': self.context.get('branch_id'),
             'category': self.context.get('category'),
             'type': self.node.type,

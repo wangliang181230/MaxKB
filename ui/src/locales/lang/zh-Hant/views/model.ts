@@ -80,6 +80,8 @@ export default {
     supports: {
       title: '支援的功能',
       tool_call: '工具呼叫',
+      json_schema: 'JSON Schema',
+      json_object: 'JSON Object',
     },
   },
   download: {

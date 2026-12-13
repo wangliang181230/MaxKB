@@ -1,6 +1,7 @@
 import { type Dict } from '@/api/type/common'
 import { type Ref } from 'vue'
 import bus from '@/bus'
+import { formatChatAnswerJson } from '@/utils/json-format'
 
 interface ApplicationFormType {
   name?: string
@@ -264,6 +265,8 @@ export class ChatRecordManage {
   closeInterval() {
     this.chat.write_ed = true
     this.write_ed = true
+    // 流式输出结束：结构化输出的 JSON 在展示层重排为换行 + 4 空格缩进（不回传、不影响落库数据）
+    formatChatAnswerJson(this.chat)
     if (this.loading) {
       this.loading.value = false
     }

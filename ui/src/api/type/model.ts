@@ -90,7 +90,7 @@ interface Model {
    */
   model_params_form: Dict<any>[]
   /**
-   * 模型功能配置，如 { supports: { tool_call: true } }
+   * 模型功能配置，如 { supports: { tool_call: true, json_schema: true, json_object: true } }
    */
   config?: Dict<any>
   resource_count: number
@@ -118,7 +118,7 @@ interface CreateModelRequest {
    */
   provider: string
   /**
-   * 模型功能配置，如 { supports: { tool_call: true } }
+   * 模型功能配置，如 { supports: { tool_call: true, json_schema: true, json_object: true } }
    */
   config?: Dict<any>
 }
@@ -141,7 +141,7 @@ interface EditModelRequest {
    */
   credential: any
   /**
-   * 模型功能配置，如 { supports: { tool_call: true } }
+   * 模型功能配置，如 { supports: { tool_call: true, json_schema: true, json_object: true } }
    */
   config?: Dict<any>
 }

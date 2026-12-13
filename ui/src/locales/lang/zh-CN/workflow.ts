@@ -197,6 +197,12 @@ export default {
       think: '思考过程',
       historyMessage: '历史聊天记录',
       notSupportToolCall: '当前大模型不支持工具调用',
+      structuredOutput: {
+        label: '结构化输出',
+        tooltip: '要求大模型按所选结构化方式输出 JSON，仅在模型支持时可选。',
+        none: '不启用',
+        schemaLabel: 'JSON Schema 定义',
+      },
     },
     searchKnowledgeNode: {
       label: '知识库检索',
@@ -506,15 +512,13 @@ export default {
         label: '输入',
       },
       default_prompt_template: `# 角色
-你是一位意图分类专家，擅长判断用户输入属于哪个分类。
+你是意图分类专家，负责对用户对话做意图分类。
 
-## 技能
-技能1：明确判断用户输入属于以下哪种意图分类。
-意图分类列表：
+## 候选分类列表
 {classification_list}
 
-注：
-- 请判断用户输入内容与意图分类列表内容之间的匹配度，注意不要以分类ID作为评判或归类的依据。
+## 规则
+- 请判断用户输入内容与各意图分类描述之间的匹配度，注意不要以分类ID作为评判或归类的依据。
 - **在分类时，必须更加重视历史对话中表现的上下文和意图连贯性。不要仅依赖当前输入的字面意思；相反，应优先考虑与先前对话流程最匹配的分类。**
 
 ## 回复要求
@@ -627,4 +631,18 @@ export default {
   PromptTemplatePlaceholder: '提示词模板，可以引用系统中的变量：如',
   initiator: '发起人',
   abnormalInformation: '异常信息',
+  jsonSchemaTemplate: {
+    name: '输出数据的名称',
+    description: '输出数据的描述',
+    schemaDescription: '一个 JSON Schema 示例',
+    fieldStr: '字符串字段示例',
+    fieldNumber: '数值字段示例',
+    fieldInteger: '整数字段示例',
+    fieldBoolean: '布尔字段示例',
+    fieldObject1: '对象字段示例',
+    fieldObject2: '属性自由扩展的对象字段示例',
+    fieldObject3: '属性自由扩展但限制值类型的对象字段示例',
+    fieldArray: '数组字段示例',
+    arrayItem: '数组项示例',
+  },
 }
