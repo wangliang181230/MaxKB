@@ -8,7 +8,6 @@ from typing import Dict
 import uuid_utils.compat as uuid
 from common.config.embedding_config import ModelManage
 from common.constants.cache_version import Cache_Version
-from common.constants.permission_constants import ResourceAuthType, ResourcePermission
 from common.database_model_manage.database_model_manage import DatabaseModelManage
 from common.db.search import native_search
 from common.exception.app_exception import AppApiException
@@ -104,6 +103,12 @@ class ModelPullManage:
             QuerySet(Model).filter(id=model.id).update(
                 meta={"down_model_chunk": [], "message": str(e)}, status=Status.ERROR
             )
+
+
+def delete_model_config_cache(model_id: str):
+    """清除模型 config 缓存，使 flow.tools.get_model_config 下次读到最新的 supports 能力标记。"""
+    cache.delete(Cache_Version.MODEL_CONFIG.get_key(model_id=model_id),
+                 version=Cache_Version.MODEL_CONFIG.get_version())
 
 
 class ModelSerializer(serializers.Serializer):
@@ -208,6 +213,8 @@ class ModelSerializer(serializers.Serializer):
             #         raise AppApiException(500, f"该模型关联了{dataset_count} 个应用，无法删除该模型。")
             model.delete()
             ResourceMapping.objects.filter(target_id=model_id).delete()
+            # 本方法在事务内，缓存放至提交后失效：提交前清理会让并发请求读到尚未删除的行并回填缓存
+            transaction.on_commit(lambda: delete_model_config_cache(str(model_id)))
             return True
 
         def edit(self, instance: Dict, user_id: str, with_valid=True):
@@ -257,6 +264,9 @@ class ModelSerializer(serializers.Serializer):
 
             ModelManage.delete_key(str(model.id))
             model.save()
+            # 运行时按 model_id 缓存了 config 里的能力标记（如 supports.json_schema），保存后必须失效，
+            # 否则节点在缓存过期前仍按旧的支持情况选择结构化输出方式
+            transaction.on_commit(lambda: delete_model_config_cache(str(model.id)))
             if model.status == Status.DOWNLOAD:
                 thread = threading.Thread(target=ModelPullManage.pull, args=(model, credential))
                 thread.start()

@@ -364,9 +364,23 @@
                 {{ $t('aiChat.executionDetails.answer') }}
               </h5>
               <div class="p-8-12 border-t-dashed lighter">
-                <MdRenderer v-if="data.answer" :source="data.answer" noImgZoomIn></MdRenderer>
+                <MdRenderer
+                  v-if="data.answer"
+                  :source="structuredAnswer(data)"
+                  noImgZoomIn
+                ></MdRenderer>
 
                 <template v-else> -</template>
+              </div>
+            </div>
+            <div class="card-never border-r-6 mt-8" v-if="data.response_format">
+              <h5 class="p-8-12">
+                {{ $t('workflow.nodes.aiChatNode.structuredOutput.label') }}
+              </h5>
+              <div class="p-8-12 border-t-dashed lighter">
+                <el-scrollbar max-height="205px">
+                  <pre>{{ formatResponseFormat(data.response_format) }}</pre>
+                </el-scrollbar>
               </div>
             </div>
           </template>
@@ -458,11 +472,21 @@
                   v-if="data.answer"
                   ref="editorRef"
                   editorId="preview-only"
-                  :modelValue="data.answer"
+                  :modelValue="structuredAnswer(data)"
                   style="background: none"
                   noImgZoomIn
                 />
                 <template v-else> -</template>
+              </div>
+            </div>
+            <div class="card-never border-r-6 mt-8" v-if="data.response_format">
+              <h5 class="p-8-12">
+                {{ $t('workflow.nodes.aiChatNode.structuredOutput.label') }}
+              </h5>
+              <div class="p-8-12 border-t-dashed lighter">
+                <el-scrollbar max-height="205px">
+                  <pre>{{ formatResponseFormat(data.response_format) }}</pre>
+                </el-scrollbar>
               </div>
             </div>
           </template>
@@ -849,11 +873,21 @@
                   v-if="data.answer"
                   ref="editorRef"
                   editorId="preview-only"
-                  :modelValue="data.answer"
+                  :modelValue="structuredAnswer(data)"
                   style="background: none"
                   noImgZoomIn
                 />
                 <template v-else> -</template>
+              </div>
+            </div>
+            <div class="card-never border-r-6 mt-8" v-if="data.response_format">
+              <h5 class="p-8-12">
+                {{ $t('workflow.nodes.aiChatNode.structuredOutput.label') }}
+              </h5>
+              <div class="p-8-12 border-t-dashed lighter">
+                <el-scrollbar max-height="205px">
+                  <pre>{{ formatResponseFormat(data.response_format) }}</pre>
+                </el-scrollbar>
               </div>
             </div>
           </template>
@@ -1619,6 +1653,7 @@ import { getImgUrl } from '@/utils/common'
 import { arraySort } from '@/utils/array'
 import ExecutionDetailCard from '@/components/execution-detail-card/index.vue'
 import MdRenderer from '@/components/markdown/MdRenderer.vue'
+import { formatStructuredAnswerJson } from '@/utils/json-format'
 import { t } from '@/locales'
 
 const props = defineProps({
@@ -1671,6 +1706,25 @@ const downloadFile = (file: any) => {
   } else {
     console.error('下载文件失败，原因：链接未知，file =', file)
   }
+}
+
+// 结构化输出参数：按 JSON 缩进展示最终提交给大模型的 response_format
+const formatResponseFormat = (value: any): string => {
+  if (!value) return '-'
+  try {
+    return JSON.stringify(value, null, 2)
+  } catch {
+    return String(value)
+  }
+}
+
+// 回答展示：节点启用结构化输出时包一层 ```json 代码块（流式围栏不入库，执行详情只有原始 JSON）
+const structuredAnswer = (detail: any) => {
+  const type = detail?.response_format_type || detail?.response_format?.type
+  return formatStructuredAnswerJson(
+    detail?.answer,
+    type === 'json_object' || type === 'json_schema',
+  )
 }
 
 // 格式化值显示

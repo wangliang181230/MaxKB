@@ -196,6 +196,12 @@ export default {
       think: '思考過程',
       historyMessage: '歷史聊天記錄',
       notSupportToolCall: '當前大模型不支持工具調用',
+      structuredOutput: {
+        label: '結構化輸出',
+        tooltip: '要求大模型依所選結構化方式輸出 JSON，僅在模型支援時可選。',
+        none: '不啟用',
+        schemaLabel: 'JSON Schema 定義',
+      },
     },
     searchKnowledgeNode: {
       label: '知識庫檢索',
@@ -506,15 +512,13 @@ export default {
         label: '輸入',
       },
       default_prompt_template: `# 角色
-你是一位意圖分類專家，擅長判斷用戶輸入屬於哪個分類。
+你是意圖分類專家，負責對用戶對話做意圖分類。
 
-## 技能
-技能1：明確判斷用戶輸入屬於以下哪種意圖分類。
-意圖分類列表：
+## 候選分類列表
 {classification_list}
 
-注：
-- 請判斷用戶輸入內容與意圖分類列表內容之間的匹配度，注意不要以分類ID作爲評判或歸類的依據。
+## 規則
+- 請判斷用戶輸入內容與各意圖分類描述之間的匹配度，注意不要以分類ID作爲評判或歸類的依據。
 - **在分類時，必須更加重視歷史對話中表現的上下文和意圖連貫性。不要僅依賴當前輸入的字面意思；相反，應優先考慮與先前對話流程最匹配的分類。**
 
 ## 回覆要求
@@ -621,4 +625,18 @@ export default {
   PromptTemplatePlaceholder: '提示詞模板，可以引用系統中的變量：如',
   initiator: '發起人',
   abnormalInformation: '異常信息',
+  jsonSchemaTemplate: {
+    name: '輸出數據的名稱',
+    description: '輸出數據的描述',
+    schemaDescription: '一個 JSON Schema 示例',
+    fieldStr: '字串欄位示例',
+    fieldNumber: '數值欄位示例',
+    fieldInteger: '整數欄位示例',
+    fieldBoolean: '布林欄位示例',
+    fieldObject1: '對象欄位示例',
+    fieldObject2: '屬性自由擴展的對象欄位示例',
+    fieldObject3: '屬性自由擴展但限制值類型的對象欄位示例',
+    fieldArray: '數組欄位示例',
+    arrayItem: '數組項示例',
+  },
 }
