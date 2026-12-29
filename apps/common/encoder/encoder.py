@@ -25,6 +25,12 @@ def strip_nul(obj):
 
 
 class SystemEncoder(json.JSONEncoder):
+    def __init__(self, *args, **kwargs):
+        # Django JSONField 通过 json.dumps(value, cls=encoder) 序列化，ensure_ascii 默认为 True，
+        # 会把中文转成 \uXXXX 转义写进 SQL 调试日志，这里强制关闭以保证日志可读（jsonb 存储结果不变）。
+        kwargs['ensure_ascii'] = False
+        super().__init__(*args, **kwargs)
+
     def encode(self, obj):
         # 先序列化为字符串
         r = obj

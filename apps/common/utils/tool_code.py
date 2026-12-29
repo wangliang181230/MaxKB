@@ -183,7 +183,7 @@ try:
     {set_run_user}
     {_ENV_CLEAR_CODE}
     with redirect_stdout(open(os.devnull, 'w')):
-        exec({dedent(code_str)!a}, globals_v, locals_v)
+        exec({dedent(code_str)!r}, globals_v, locals_v)
         f_name, f = {action_function}
         globals_v.update(locals_v)
         exec_result = f(**keywords)
