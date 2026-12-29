@@ -64,16 +64,13 @@
       :draggable="draggable"
       :style="treeStyle"
     >
-      <template #default="{ node, stat }">
+      <template #default="{ node }">
         <div @mouseenter.stop="handleMouseEnter(node)" class="flex align-center custom-tree-node">
           <AppIcon iconName="app-folder" style="font-size: 20px"></AppIcon>
-          <span class="tree-label ml-8 lighter" :title="folderDisplayName(node, stat)">
+          <span class="tree-label ml-8 lighter" :title="folderDisplayName(node)">
             <span class="folder-name">{{ i18n_name(node.name) }}</span>
-            <span
-              v-if="showCount && node.count !== undefined && displayCount(node, stat) > 0"
-              class="folder-count"
-            >
-              ({{ displayCount(node, stat) }})
+            <span v-if="showCount && node.count > 0" class="folder-count">
+              ({{ folderCountText(node) }})
             </span>
           </span>
           <div
@@ -267,32 +264,23 @@ const filterNode = (data: any, value: string) => {
   return data.name.toLowerCase().includes(value.toLowerCase())
 }
 
-// 根目录是特殊目录(id等于workspace_id, 与后端 get_folder_tree 判定一致), 始终展示总计
-const isRootFolder = (node: any) => {
-  return (
-    node?.workspace_id !== undefined &&
-    node?.workspace_id !== null &&
-    String(node.id) === String(node.workspace_id)
-  )
-}
-
-// 根目录始终展示总计；其他目录展开时展示自身直接数量，收起时展示含子目录的合计数量
-const displayCount = (node: any, stat: any) => {
-  if (isRootFolder(node)) {
-    return node.count
-  }
-  if (stat?.open && node.direct_count !== undefined) {
-    return node.direct_count
-  }
-  return node.count
-}
-
-// tooltip展示完整的名称+数量，与模型页供应商列表一致
-const folderDisplayName = (node: any, stat: any) => {
+// 有子目录且自身直接数量大于0时(含根目录)展示双数字: (自身直接数量 / 含子目录总计); 否则展示单个总数量
+const folderCountText = (node: any) => {
   if (node.count === undefined) {
+    return ''
+  }
+  if (node.children?.length && node.direct_count) {
+    return `${node.direct_count} / ${node.count}`
+  }
+  return `${node.count}`
+}
+
+// tooltip展示完整的名称+数量
+const folderDisplayName = (node: any) => {
+  if (node.count === undefined || !(node.count > 0)) {
     return node.name
   }
-  return `${node.name} (${displayCount(node, stat)})`
+  return `${node.name} (${folderCountText(node)})`
 }
 
 const handleDrop = (draggingNode: any, dropNode: any, dropType: string) => {

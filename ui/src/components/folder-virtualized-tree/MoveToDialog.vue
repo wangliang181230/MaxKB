@@ -75,7 +75,8 @@ const isFolder = ref<boolean>(false)
 const disableConfirm = computed(() => {
   return (
     !selectForderId.value ||
-    (!isFolder.value && selectForderId.value === folder?.currentFolder?.id) ||
+    // 禁止移动到资源当前所在目录(而非页面正在浏览的目录), 否则根目录视图下会误禁用 `移动到根目录`
+    (!isFolder.value && selectForderId.value === detail.value?.folder_id) ||
     detail.value?.id === selectForderId.value
   )
 })
@@ -134,13 +135,13 @@ const submitHandle = async () => {
         if (detail.value.type === 2) {
           KnowledgeApi.putLarkKnowledge(detail.value.id, obj, loading).then(() => {
             MsgSuccess(t('common.saveSuccess'))
-            emit('refresh', detail.value)
+            emit('refresh', { ...detail.value, target_folder_id: obj.folder_id })
             dialogVisible.value = false
           })
         } else {
           KnowledgeApi.putKnowledge(detail.value.id, obj, loading).then(() => {
             MsgSuccess(t('common.saveSuccess'))
-            emit('refresh', detail.value)
+            emit('refresh', { ...detail.value, target_folder_id: obj.folder_id })
             dialogVisible.value = false
           })
         }
@@ -155,7 +156,7 @@ const submitHandle = async () => {
       } else {
         ToolApi.putTool(detail.value.id, obj, loading).then(() => {
           MsgSuccess(t('common.saveSuccess'))
-          emit('refresh', detail.value)
+          emit('refresh', { ...detail.value, target_folder_id: obj.folder_id })
           dialogVisible.value = false
         })
       }
@@ -169,7 +170,8 @@ const submitHandle = async () => {
       } else {
         ApplicationApi.moveApplication(detail.value.id, obj.folder_id, loading).then((res) => {
           MsgSuccess(t('common.saveSuccess'))
-          emit('refresh', detail.value)
+          // 回传目标目录id, 便于根目录视图下就地刷新卡片显示的所属目录
+          emit('refresh', { ...detail.value, target_folder_id: obj.folder_id })
           dialogVisible.value = false
         })
       }

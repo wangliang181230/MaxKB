@@ -620,7 +620,7 @@ function openMoveToDialog(data?: any) {
     // 仅2个参数就行
     obj = {
       id: data.id,
-      folder_id: data.folder,
+      folder_id: data.folder_id ?? data.folder,
     }
   }
 
@@ -630,10 +630,16 @@ function openMoveToDialog(data?: any) {
 function refreshApplicationList(row?: any) {
   refreshFolderTree()
   if (row) {
-    // 不是根目录才会移除
+    const index = applicationList.value.findIndex((v) => v.id === row.id)
+    if (index === -1) {
+      return
+    }
     if (folder.currentFolder?.parent_id) {
-      const index = applicationList.value.findIndex((v) => v.id === row.id)
+      // 非根目录移出后不再展示
       applicationList.value.splice(index, 1)
+    } else if (row.target_folder_id) {
+      // 根目录仍展示该资源, 就地更新所属目录
+      applicationList.value[index].folder_id = row.target_folder_id
     }
   } else {
     batchSelectedHandle(false)
