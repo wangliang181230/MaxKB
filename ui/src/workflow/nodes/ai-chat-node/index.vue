@@ -567,6 +567,26 @@
             </div>
           </div>
         </el-card>
+        <!-- 首轮强制调用工具：仅在模型支持工具调用且已绑定工具时展示 -->
+        <el-form-item
+          @click.prevent
+          v-if="supports_tool_call && has_tools_configured"
+        >
+          <template #label>
+            <div class="flex align-center">
+              <div class="mr-4">
+                <span>{{ $t('workflow.nodes.aiChatNode.forceToolCall.label') }}</span>
+              </div>
+              <el-tooltip effect="dark" placement="right" popper-class="max-w-220">
+                <template #content>
+                  {{ $t('workflow.nodes.aiChatNode.forceToolCall.tooltip') }}
+                </template>
+                <AppIcon iconName="app-warning" class="app-warning-icon"></AppIcon>
+              </el-tooltip>
+            </div>
+          </template>
+          <el-switch size="small" v-model="chat_data.force_tool_call_first" />
+        </el-form-item>
         <!-- 结构化输出：仅当所选模型支持 json_schema/json_object 任一时展示 -->
         <el-form-item v-if="structured_output_options.length > 0">
           <template #label>
@@ -748,6 +768,19 @@ const supports_feature = (feature: string) => {
 // 模型是否支持工具调用：不支持时历史卡片按原样提交，且工具配置区域禁用
 const supports_tool_call = computed(() => supports_feature('tool_call'))
 
+// 是否已配置任意工具（MCP / 工具 / 技能 / 智能体）：只有绑定了工具才有“首轮强制调用工具”的意义
+const has_tools_configured = computed(() => {
+  const d = chat_data.value || {}
+  return (
+    (d.mcp_tool_ids?.length || 0) > 0 ||
+    !!d.mcp_tool_id ||
+    !!d.mcp_servers ||
+    (d.tool_ids?.length || 0) > 0 ||
+    (d.skill_tool_ids?.length || 0) > 0 ||
+    (d.application_ids?.length || 0) > 0
+  )
+})
+
 // 模型支持的结构化输出方式（json_schema 在前），两种都不支持时隐藏配置项
 const structured_output_options = computed(() => {
   const options: string[] = []
@@ -828,6 +861,7 @@ const form = {
   dialogue_type: 'WORKFLOW',
   response_format_type: 'none',
   response_format_schema: '',
+  force_tool_call_first: false,
   model_setting: {
     reasoning_content_start: '<think>',
     reasoning_content_end: '</think>',

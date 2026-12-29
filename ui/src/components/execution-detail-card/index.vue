@@ -383,6 +383,45 @@
                 </el-scrollbar>
               </div>
             </div>
+            <div
+              class="card-never border-r-6 mt-8"
+              v-if="data.model_provider || data.model_code || data.force_tool_applied"
+            >
+              <h5 class="p-8-12">
+                {{ $t('workflow.nodes.aiChatNode.modelInfo.label') }}
+              </h5>
+              <div class="p-8-12 border-t-dashed lighter">
+                <p class="mb-4" v-if="data.model_provider">
+                  <span class="color-secondary mr-4">
+                    {{ $t('workflow.nodes.aiChatNode.modelInfo.provider') }}:
+                  </span>
+                  <span>{{ data.model_provider }}</span>
+                </p>
+                <p class="mb-4" v-if="data.model_code">
+                  <span class="color-secondary mr-4">
+                    {{ $t('workflow.nodes.aiChatNode.modelInfo.modelCode') }}:
+                  </span>
+                  <span>{{ data.model_code }}</span>
+                </p>
+                <p v-if="data.force_tool_applied" class="mb-0">
+                  <span class="color-secondary mr-4">
+                    {{ $t('workflow.nodes.aiChatNode.forceToolCall.label') }}:
+                  </span>
+                  <el-tag :type="data.force_tool_call ? 'success' : 'info'" size="small">
+                    {{
+                      data.force_tool_call
+                        ? $t('workflow.nodes.aiChatNode.modelInfo.forced')
+                        : data.force_tool_failed
+                          ? $t('workflow.nodes.aiChatNode.modelInfo.forceFailed')
+                          : $t('workflow.nodes.aiChatNode.modelInfo.notForced')
+                    }}
+                  </el-tag>
+                  <span class="color-secondary ml-8" v-if="data.force_tool_choice">
+                    (tool_choice={{ data.force_tool_choice }})
+                  </span>
+                </p>
+              </div>
+            </div>
           </template>
 
           <!-- 读取历史对话 -->

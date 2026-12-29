@@ -25,7 +25,7 @@ from django.utils.translation import gettext as _
 from knowledge.models import File
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from models_provider.models import Model
-from models_provider.tools import get_model_credential, get_model_instance_by_model_workspace_id
+from models_provider.tools import get_model_credential, get_model_instance_by_model_workspace_id, get_provider
 from tools.models import Tool, ToolType
 
 from application.flow.common import WorkflowMode
@@ -245,6 +245,7 @@ class BaseChatNode(IChatNode):
         mcp_output_enable=True,
         response_format_type='none',
         response_format_schema=None,
+        force_tool_call_first=False,
         **kwargs,
     ) -> NodeResult:
         if dialogue_type is None:
@@ -282,6 +283,14 @@ class BaseChatNode(IChatNode):
         workspace_id = self.workflow_manage.get_body().get("workspace_id")
         chat_model = get_model_instance_by_model_workspace_id(model_id, workspace_id, **(model_params_setting or {}))
         self._token_count_model = chat_model
+        # 记录本次使用的大模型供应商与模型代码，供执行详情展示（供应商取注册名，取不到时降级为原始 provider）
+        model_row = QuerySet(Model).filter(id=model_id).first()
+        if model_row is not None:
+            self.context["model_code"] = model_row.model_name
+            try:
+                self.context["model_provider"] = get_provider(model_row.provider).get_model_provide_info().name
+            except Exception:
+                self.context["model_provider"] = model_row.provider
         # 模型是否支持工具调用：不支持则历史卡片按原样提交，且完全不绑定/不执行任何工具
         supports_tool_call = model_supports_tool_call(model_id)
         history_message = self.get_history_message(
@@ -321,6 +330,10 @@ class BaseChatNode(IChatNode):
         skill_tool_ids = [i for i in (skill_tool_ids or []) if i in authorized_set]
         mcp_tool_id = mcp_tool_id if (mcp_tool_id and mcp_tool_id in authorized_set) else None
         # 处理 MCP 请求：模型不支持工具调用时，即便节点已配置工具，也跳过绑定与执行，直接走普通对话
+        # 首轮对话（实际没有提交任何历史上下文）且节点开启“首轮强制调用工具”时，首次大模型调用强制传 tool_choice
+        force_tool_choice_first = bool(force_tool_call_first) and not history_message
+        # 中间件在流式消费过程中就地回写本次是否真的强制命中工具，供 get_details 读取
+        self._force_tool_stat = {}
         mcp_result = (
             self._handle_mcp_request(
                 mcp_source,
@@ -339,6 +352,8 @@ class BaseChatNode(IChatNode):
                 chat_id,
                 workspace_id,
                 runtime_user_id,
+                force_tool_choice_first,
+                self._force_tool_stat,
             )
             if supports_tool_call
             else None
@@ -400,6 +415,8 @@ class BaseChatNode(IChatNode):
         chat_id,
         workspace_id,
         runtime_user_id=None,
+        force_tool_choice_first=False,
+        force_tool_stat=None,
     ):
 
         mcp_servers_config = {}
@@ -534,6 +551,8 @@ class BaseChatNode(IChatNode):
                 source_type,
                 chat_id,
                 tools,
+                force_tool_choice_first,
+                force_tool_stat,
             )
             return NodeResult(
                 {
@@ -722,6 +741,7 @@ class BaseChatNode(IChatNode):
         return result
 
     def get_details(self, index: int, **kwargs):
+        force_tool_stat = getattr(self, "_force_tool_stat", None) or {}
         return {
             "name": self.node.properties.get("stepName"),
             "index": index,
@@ -733,6 +753,13 @@ class BaseChatNode(IChatNode):
             "response_format_type": self.context.get("response_format_type"),
             "response_format": self.context.get("response_format"),
             "reasoning_content": self.context.get("reasoning_content"),
+            # 本次大模型供应商、模型代码，以及首轮强制工具调用的实际情况（供执行详情展示）
+            "model_provider": self.context.get("model_provider"),
+            "model_code": self.context.get("model_code"),
+            "force_tool_applied": bool(force_tool_stat.get("applied")),
+            "force_tool_choice": force_tool_stat.get("tool_choice"),
+            "force_tool_call": bool(force_tool_stat.get("forced_tool_call")),
+            "force_tool_failed": bool(force_tool_stat.get("failed")),
             "enableException": self.node.properties.get("enableException"),
             "type": self.node.type,
             "message_tokens": self.context.get("message_tokens"),

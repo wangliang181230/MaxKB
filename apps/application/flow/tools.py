@@ -55,7 +55,7 @@ from django.http import StreamingHttpResponse
 from django.utils.translation import gettext_lazy as _
 from knowledge.models import File
 from knowledge.models.knowledge_action import State
-from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, BaseMessageChunk, ToolMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, BaseMessageChunk, HumanMessage, ToolMessage
 from langchain_core.tools import StructuredTool
 from langchain_core.utils._merge import merge_lists as _original_merge_lists
 from langgraph.checkpoint.memory import MemorySaver
@@ -1056,6 +1056,118 @@ class _ToolMessageIdScrubMiddleware(AgentMiddleware):
         return await handler(self._scrub(request))
 
 
+def _response_has_tool_calls(response):
+    """判断一次模型调用返回是否产生了工具调用（用于确认强制 tool_choice 是否真命中工具）。
+
+    兼容 handler 返回 ModelResponse（取 .result）或直接返回 AIMessage 两种形式。
+
+    :param response: 模型调用返回对象
+    :return: bool
+    """
+    result = getattr(response, "result", None)
+    if result is None:
+        result = [response]
+    return any(getattr(message, "tool_calls", None) for message in result or [])
+
+
+class _ForceToolChoiceFirstTurnMiddleware(AgentMiddleware):
+    """首轮对话首次大模型调用强制命中一个工具，其余调用完全按自然顺序正常执行。
+
+    本次节点执行的首次模型调用：把 tool_choice 置为 ``self._tool_choice``（required/any），强制
+    模型先调一个工具。若强制请求报错（部分网关不支持），降级为不传 tool_choice 重试一次，不因新
+    开关把原本可用的对话打挂。工具结果返回后的后续调用不再传 tool_choice，消息顺序也完全交由
+    LangGraph 的自然顺序（不做任何重排），避免反复强制调用工具而无法正常作答。
+
+    中间件实例随每次节点执行新建，状态天然从首次开始；且仅在“首轮”由节点层创建。
+    ``stat`` 为节点层传入的可变字典，用于回写本次是否真的强制命中工具，供执行详情展示。
+    """
+
+    def __init__(self, tool_choice="required", stat=None) -> None:
+        super().__init__()
+        self._tool_choice = tool_choice
+        self._forced = False
+        self._stat = stat if isinstance(stat, dict) else None
+
+    def wrap_model_call(self, request, handler):
+        """同步：首次强制 tool_choice（失败降级重试），之后完全按自然顺序交给下层。
+
+        :param request: 模型请求
+        :param handler: 下层 handler
+        :return: 模型响应
+        """
+        if self._forced:
+            return handler(request)
+        self._forced = True
+        if not request.tools or not self._tool_choice:
+            return handler(request)
+        if self._stat is not None:
+            self._stat["tool_choice"] = self._tool_choice
+            self._stat["applied"] = True
+        try:
+            response = handler(request.override(tool_choice=self._tool_choice))
+        except Exception as e:
+            if self._stat is not None:
+                self._stat["failed"] = True
+            maxkb_logger.warning(
+                "Force tool_choice=%r failed, retrying without it: %s", self._tool_choice, e, exc_info=True
+            )
+            return handler(request)
+        if self._stat is not None and _response_has_tool_calls(response):
+            self._stat["forced_tool_call"] = True
+        return response
+
+    async def awrap_model_call(self, request, handler):
+        """异步：首次强制 tool_choice（失败降级重试），之后完全按自然顺序交给下层。
+
+        :param request: 模型请求
+        :param handler: 下层 handler
+        :return: 模型响应
+        """
+        if self._forced:
+            return await handler(request)
+        self._forced = True
+        if not request.tools or not self._tool_choice:
+            return await handler(request)
+        if self._stat is not None:
+            self._stat["tool_choice"] = self._tool_choice
+            self._stat["applied"] = True
+        try:
+            response = await handler(request.override(tool_choice=self._tool_choice))
+        except Exception as e:
+            if self._stat is not None:
+                self._stat["failed"] = True
+            maxkb_logger.warning(
+                "Force tool_choice=%r failed, retrying without it: %s", self._tool_choice, e, exc_info=True
+            )
+            return await handler(request)
+        if self._stat is not None and _response_has_tool_calls(response):
+            self._stat["forced_tool_call"] = True
+        return response
+
+
+def _resolve_force_tool_choice(chat_model):
+    """按聊天模型协议解析强制工具调用应使用的 tool_choice 取值。
+
+    - OpenAI 兼容（含 qwen/deepseek 等走 ChatOpenAI 的厂商）：``required``。
+    - Anthropic / Google(Gemini) / AWS Bedrock：``any``。这些协议只接受 any/auto 等取值（会把
+      其他字符串当成工具名），故用 any 强制。
+    - 其余/未知：按 OpenAI 兼容处理返回 ``required``，若模型实际不支持会在中间件里降级重试。
+
+    :param chat_model: 本次对话使用的聊天模型实例
+    :return: tool_choice 取值字符串
+    """
+    try:
+        provider = ((chat_model._get_ls_params() or {}).get("ls_provider") or "").lower()
+    except Exception:
+        provider = ""
+    module = (type(chat_model).__module__ or "").lower()
+    if any(k in provider or k in module for k in ("anthropic", "bedrock", "amazon")):
+        return "any"
+    if any(k in provider or k in module for k in ("google", "genai", "gemini")):
+        return "any"
+    return "required"
+
+
 def _apply_deep_agent_profile(chat_model) -> None:
     """关闭 deepagents 自动追加的 general-purpose 子智能体与待办清单，避免浪费输入 token。
 
@@ -1175,6 +1287,8 @@ async def _yield_mcp_response(
     temp_dir=None,
     chat_id=None,
     extra_tools=None,
+    force_tool_choice_first=False,
+    force_tool_stat=None,
 ):
     if tool_init_params is None:
         tool_init_params = {}
@@ -1215,13 +1329,20 @@ async def _yield_mcp_response(
         excluded_tools = (
             _deep_agent_excluded_tools if skills is None else (_deep_agent_excluded_tools - _skill_required_tools)
         ) - {name for name in (getattr(tool, "name", None) for tool in tools) if name}
+        # 内置工具过滤、消息剪裁在前，首轮强制工具调用中间件放在最后，确保其看到的是过滤后的最终工具列表
+        middlewares = [_BuiltinToolFilterMiddleware(excluded=excluded_tools), _ToolMessageIdScrubMiddleware()]
+        if force_tool_choice_first:
+            force_tool_choice = _resolve_force_tool_choice(chat_model)
+            middlewares.append(
+                _ForceToolChoiceFirstTurnMiddleware(tool_choice=force_tool_choice, stat=force_tool_stat)
+            )
 
         agent = create_deep_agent(
             model=chat_model,
             backend=SandboxShellBackend(root_dir=temp_dir, virtual_mode=True),
             skills=skills,
             tools=tools,
-            middleware=[_BuiltinToolFilterMiddleware(excluded=excluded_tools), _ToolMessageIdScrubMiddleware()],
+            middleware=middlewares,
             system_prompt=system_prompt,
             interrupt_on={"write_file": False, "read_file": False, "edit_file": False},
             checkpointer=checkpointer,
@@ -1598,6 +1719,8 @@ def mcp_response_generator(
     source_type=None,
     chat_id=None,
     extra_tools=None,
+    force_tool_choice_first=False,
+    force_tool_stat=None,
 ):
     """使用全局事件循环，不创建新实例"""
     if tool_init_params is None:
@@ -1631,6 +1754,8 @@ def mcp_response_generator(
                 temp_dir,
                 chat_id,
                 extra_tools,
+                force_tool_choice_first,
+                force_tool_stat,
             )
             async for chunk in async_gen:
                 if cancelled:

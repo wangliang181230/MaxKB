@@ -49,6 +49,10 @@ class ChatNodeSerializer(serializers.Serializer):
                                            label=_("Skill IDs"), )
     mcp_output_enable = serializers.BooleanField(required=False, default=True, label=_("Whether to enable MCP output"))
 
+    # 首轮对话首次调用大模型时是否强制命中一个工具（tool_choice=required）
+    force_tool_call_first = serializers.BooleanField(required=False, default=False,
+                                                     label=_("Whether to force a tool call on the first turn"))
+
     # 结构化输出方式：none/json_object/json_schema，缺省不启用
     response_format_type = serializers.CharField(required=False, allow_blank=True, allow_null=True, default='none',
                                                  label=_("Structured output type"))
@@ -97,5 +101,6 @@ class IChatNode(INode):
                 mcp_output_enable=True,
                 response_format_type='none',
                 response_format_schema=None,
+                force_tool_call_first=False,
                 **kwargs) -> NodeResult:
         pass

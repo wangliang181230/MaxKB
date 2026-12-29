@@ -197,6 +197,18 @@ export default {
       think: 'Thinking Process',
       historyMessage: 'Historical chat records',
       notSupportToolCall: 'The current model does not support tool calling; tool configuration is disabled',
+      modelInfo: {
+        label: 'Model Info',
+        provider: 'Provider',
+        modelCode: 'Model Code',
+        forced: 'Tool forced',
+        notForced: 'No tool hit',
+        forceFailed: 'Forcing unsupported, degraded',
+      },
+      forceToolCall: {
+        label: 'Force tool call on first turn',
+        tooltip: 'When enabled, the first LLM call of the first dialogue turn is forced to hit a tool (tool_choice=required), and that tool call and its result are prefetched before the first user message (message order: system → tool_calls → tool → user). Later calls after the tool result returns are no longer forced and can answer normally. Only takes effect when tools are bound.',
+      },
       structuredOutput: {
         label: 'Structured Output',
         tooltip: 'Require the model to output JSON in the selected structured format. Only available when the model supports it.',

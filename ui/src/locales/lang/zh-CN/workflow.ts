@@ -198,6 +198,18 @@ export default {
       think: '思考过程',
       historyMessage: '历史聊天记录',
       notSupportToolCall: '当前大模型不支持工具调用',
+      modelInfo: {
+        label: '模型信息',
+        provider: '大模型供应商',
+        modelCode: '模型代码',
+        forced: '已强制调用',
+        notForced: '未命中工具',
+        forceFailed: '强制不支持，已降级',
+      },
+      forceToolCall: {
+        label: '首轮对话强制调用工具',
+        tooltip: '开启后，首轮对话首次调用大模型时强制必须命中一个工具（tool_choice=required），并将该工具的调用与结果预置到首条用户消息之前（消息顺序为 system → tool_calls → tool → user）。工具结果返回后的后续调用不再强制，可正常作答。仅在已绑定工具时生效。',
+      },
       structuredOutput: {
         label: '结构化输出',
         tooltip: '要求大模型按所选结构化方式输出 JSON，仅在模型支持时可选。',
