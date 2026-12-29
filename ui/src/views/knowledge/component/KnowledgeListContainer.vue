@@ -214,10 +214,21 @@
                         class="ellipsis"
                         style="max-width: 90px"
                       >
-                        {{ i18n_name(item.nick_name) }}
+                        {{ creatorDisplayName(item) }}
                       </span>
                       <span class="ml-4 mr-4"> {{ $t('common.createdIn') }}</span>
                       <span> {{ dateFormat(item.create_time) }}</span>
+                      <template v-if="!isShared && folderList && folderList.length">
+                        <el-divider direction="vertical" />
+                        <AppIcon iconName="app-folder" class="mr-4"></AppIcon>
+                        <span
+                          class="ellipsis"
+                          style="max-width: 110px"
+                          :title="i18n_name(itemFolderName(item.folder_id))"
+                        >
+                          {{ i18n_name(itemFolderName(item.folder_id)) }}
+                        </span>
+                      </template>
                     </el-text>
                   </template>
                   <template #tag>
@@ -424,7 +435,12 @@
     </div>
   </ContentContainer>
 
-  <component :is="currentCreateDialog" ref="CreateKnowledgeDialogRef" v-if="!isShared" />
+  <component
+    :is="currentCreateDialog"
+    ref="CreateKnowledgeDialogRef"
+    v-if="!isShared"
+    @refresh="refreshFolder"
+  />
   <CreateFolderDialog ref="CreateFolderDialogRef" v-if="!isShared" @refresh="refreshFolder" />
   <GenerateRelatedDialog ref="GenerateRelatedDialogRef" :apiType="apiType" />
   <SyncWebDialog ref="SyncWebDialogRef" v-if="!isShared" />
@@ -443,7 +459,11 @@
     ref="ResourceAuthorizationDrawerRef"
     v-if="apiType === 'workspace'"
   />
-  <TemplateStoreDialog ref="templateStoreDialogRef" :api-type="apiType" @refresh="getList" />
+  <TemplateStoreDialog
+    ref="templateStoreDialogRef"
+    :api-type="apiType"
+    @refresh="refreshListAndFolder"
+  />
   <ResourceMappingDrawer ref="resourceMappingDrawerRef"></ResourceMappingDrawer>
   <ExportKnowledgeDialog ref="exportKnowledgeDialogRef" />
 </template>
@@ -467,6 +487,7 @@ import TemplateStoreDialog from '@/views/knowledge/template-store/TemplateStoreD
 import ResourceMappingDrawer from '@/components/resource_mapping/index.vue'
 import { MsgSuccess, MsgConfirm } from '@/utils/message'
 import { numberFormat, i18n_name } from '@/utils/common'
+import { buildFolderNameMap, getFolderName } from '@/utils/folder'
 import { dateFormat } from '@/utils/time'
 import { SourceTypeEnum } from '@/enums/common'
 import { loadSharedApi } from '@/utils/dynamics-api/shared-api'
@@ -489,6 +510,21 @@ onBeforeRouteLeave((to, from) => {
 })
 
 const emit = defineEmits(['refreshFolder'])
+const props = defineProps<{ folderList?: any[] }>()
+
+// 卡片展示资源所属目录
+const folderNameMap = computed(() => buildFolderNameMap(props.folderList || []))
+function itemFolderName(folderId: string) {
+  return getFolderName(folderId, folderNameMap.value, props.folderList?.[0]?.name)
+}
+
+// 创建者为当前登录用户时显示为“您”
+function creatorDisplayName(item: any) {
+  if (item.user_id && String(item.user_id) === String(user.userInfo?.id)) {
+    return t('common.you')
+  }
+  return i18n_name(item.nick_name)
+}
 
 const apiType = computed(() => {
   // 工作空间普通用户的共享是share。系统的共享是shared
@@ -603,6 +639,7 @@ function deleteMulKnowledge() {
           paginationConfig.current_page = 1
           knowledge.setKnowledgeList([])
           getList()
+          refreshFolder()
           MsgSuccess(t('views.document.delete.successMessage'))
         })
     })
@@ -652,6 +689,7 @@ function openMoveToDialog(data?: any) {
 }
 
 function refreshKnowledgeList(row: any) {
+  refreshFolder()
   if (row) {
     // 不是根目录才会移除
     if (folder.currentFolder?.parent_id) {
@@ -725,6 +763,7 @@ function importKnowledgeBundle(file: any) {
         const knowledgeType = res.data.type
         const folderId = folder.currentFolder.id
         await user.profile()
+        refreshFolder()
         router.push({
           path: `/knowledge/${knowledgeId}/${folderId || 'shared'}/${knowledgeType}/document`,
           query: { imported: 'true' },
@@ -785,6 +824,7 @@ function deleteKnowledge(row: any) {
           const index = list.findIndex((v) => v.id === row.id)
           list.splice(index, 1)
           knowledge.setKnowledgeList(list)
+          refreshFolder()
 
           MsgSuccess(t('common.deleteSuccess'))
         })
@@ -844,6 +884,11 @@ function searchHandle() {
 
 function refreshFolder() {
   emit('refreshFolder')
+}
+
+function refreshListAndFolder() {
+  getList()
+  refreshFolder()
 }
 
 const templateStoreDialogRef = ref()

@@ -59,6 +59,7 @@ import { t } from '@/locales'
 import useStore from '@/stores'
 const router = useRouter()
 const { common, user } = useStore()
+const emit = defineEmits(['refresh'])
 
 const defaultPrompt = t('views.application.form.prompt.defaultPrompt', {
   data: '{data}',
@@ -152,6 +153,7 @@ const submitHandle = async (formEl: FormInstance | undefined) => {
         .then((res) => {
           return user.profile().then(() => {
             MsgSuccess(t('common.createSuccess'))
+            emit('refresh')
             if (isWorkFlow(applicationForm.value.type)) {
               router.push({ path: `/application/workspace/${res.data.id}/workflow` })
             } else {

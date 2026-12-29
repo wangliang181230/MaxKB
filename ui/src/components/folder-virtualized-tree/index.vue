@@ -67,7 +67,15 @@
       <template #default="{ node, stat }">
         <div @mouseenter.stop="handleMouseEnter(node)" class="flex align-center custom-tree-node">
           <AppIcon iconName="app-folder" style="font-size: 20px"></AppIcon>
-          <span class="tree-label ml-8 lighter" :title="node.name">{{ i18n_name(node.name) }}</span>
+          <span class="tree-label ml-8 lighter" :title="folderDisplayName(node, stat)">
+            <span class="folder-name">{{ i18n_name(node.name) }}</span>
+            <span
+              v-if="showCount && node.count !== undefined && displayCount(node, stat) > 0"
+              class="folder-count"
+            >
+              ({{ displayCount(node, stat) }})
+            </span>
+          </span>
           <div
             v-if="canOperation && MoreFilledPermission(node) && hoverNodeId === node.id"
             @click.stop
@@ -201,6 +209,10 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  showCount: {
+    type: Boolean,
+    default: false,
+  },
 })
 
 onBeforeRouteLeave((to, from) => {
@@ -253,6 +265,34 @@ watch(filterText, (val) => {
 const filterNode = (data: any, value: string) => {
   if (!value) return true
   return data.name.toLowerCase().includes(value.toLowerCase())
+}
+
+// 根目录是特殊目录(id等于workspace_id, 与后端 get_folder_tree 判定一致), 始终展示总计
+const isRootFolder = (node: any) => {
+  return (
+    node?.workspace_id !== undefined &&
+    node?.workspace_id !== null &&
+    String(node.id) === String(node.workspace_id)
+  )
+}
+
+// 根目录始终展示总计；其他目录展开时展示自身直接数量，收起时展示含子目录的合计数量
+const displayCount = (node: any, stat: any) => {
+  if (isRootFolder(node)) {
+    return node.count
+  }
+  if (stat?.open && node.direct_count !== undefined) {
+    return node.direct_count
+  }
+  return node.count
+}
+
+// tooltip展示完整的名称+数量，与模型页供应商列表一致
+const folderDisplayName = (node: any, stat: any) => {
+  if (node.count === undefined) {
+    return node.name
+  }
+  return `${node.name} (${displayCount(node, stat)})`
 }
 
 const handleDrop = (draggingNode: any, dropNode: any, dropType: string) => {
@@ -708,6 +748,32 @@ onUnmounted(() => {})
     .custom-tree-node {
       box-sizing: content-box;
       position: relative;
+      width: 100%;
+      min-width: 0;
+      // 标题容器占满剩余宽度，保证操作按钮仍在行尾；内部标题不放大，数量紧跟文字且不被挤压
+      .tree-label {
+        display: inline-flex;
+        align-items: center;
+        width: auto;
+        flex: 1 1 auto;
+        min-width: 0;
+      }
+      .folder-name {
+        flex: 0 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+      .folder-count {
+        flex: 0 0 auto;
+        white-space: nowrap;
+        margin-left: 4px;
+        color: var(--el-text-color-secondary);
+      }
+      .tree-operation-button {
+        flex-shrink: 0;
+      }
     }
   }
 }

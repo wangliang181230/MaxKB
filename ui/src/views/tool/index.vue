@@ -1,5 +1,12 @@
 <template>
-  <LayoutContainer showCollapse resizable class="tool-manage">
+  <LayoutContainer
+    showCollapse
+    resizable
+    :minLeftWidth="200"
+    :defaultLeftWidth="340"
+    :maxLeftWidth="500"
+    class="tool-manage"
+  >
     <template #left>
       <h4 class="p-12-16 pb-0 mt-12">{{ $t('views.tool.title') }}</h4>
 
@@ -12,9 +19,10 @@
         :showShared="permissionPrecise['is_share']()"
         @refreshTree="refreshFolder"
         :draggable="true"
+        :showCount="true"
       />
     </template>
-    <ToolListContainer @refreshFolder="refreshFolder">
+    <ToolListContainer :folderList="folderList" @refreshFolder="refreshFolder">
       <template #header>
         <el-space wrap>
           <h2 v-if="folder.currentFolder?.id === 'share'">

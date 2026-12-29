@@ -4,7 +4,7 @@ from collections import Counter
 
 import uuid_utils.compat as uuid
 from django.db import transaction
-from django.db.models import QuerySet, Q, Func, F, TextField
+from django.db.models import QuerySet, Q, Func, F, TextField, Count
 from django.db.models.functions import Cast
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
@@ -363,6 +363,48 @@ class FolderTreeSerializer(serializers.Serializer):
 
         return False
 
+    @staticmethod
+    def _collect_folder_ids(nodes, folder_ids=None):
+        """递归收集树上全部文件夹id"""
+        if folder_ids is None:
+            folder_ids = []
+        for node in nodes:
+            folder_ids.append(node.get('id'))
+            FolderTreeSerializer._collect_folder_ids(node.get('children') or [], folder_ids)
+        return folder_ids
+
+    @staticmethod
+    def _fill_count(nodes, direct_counts):
+        """递归累加子文件夹的资源数量, 返回本层节点的资源数量总和; direct_count为自身直接资源数"""
+        subtotal = 0
+        for node in nodes:
+            direct = direct_counts.get(str(node.get('id')), 0)
+            node['direct_count'] = direct
+            total = direct + FolderTreeSerializer._fill_count(node.get('children') or [], direct_counts)
+            node['count'] = total
+            subtotal += total
+        return subtotal
+
+    def fill_folder_count(self, nodes, source):
+        """为目录树统计每个文件夹下的资源数量（含子文件夹）"""
+        Source = get_source_type(source)  # noqa
+        workspace_id = self.data.get('workspace_id')
+        folder_ids = self._collect_folder_ids(nodes)
+        direct_counts = {}
+        if Source is not None and folder_ids:
+            # 一次聚合查询各文件夹下的直接资源数量, 避免逐个文件夹统计; 与列表一致限定当前工作空间
+            for folder_id, count in (Source.objects.filter(workspace_id=workspace_id, folder_id__in=folder_ids)
+                                     .values('folder_id').annotate(count=Count('id'))
+                                     .order_by().values_list('folder_id', 'count')):
+                direct_counts[str(folder_id)] = count
+        self._fill_count(nodes, direct_counts)
+        if Source is not None and workspace_id:
+            # 根目录总计与点击根目录时的列表口径一致(工作空间全部资源, folder字段默认值为'default'的历史数据可能挂在树外文件夹)
+            workspace_total = Source.objects.filter(workspace_id=workspace_id).count()
+            for node in nodes:
+                if str(node.get('id')) == str(workspace_id):
+                    node['count'] = workspace_total
+
     def get_folder_tree(self,
                         current_user, name=None):
         self.is_valid(raise_exception=True)
@@ -405,5 +447,7 @@ class FolderTreeSerializer(serializers.Serializer):
         TreeSerializer = get_folder_tree_serializer(self.data.get('source'))  # noqa
         serializer = TreeSerializer(nodes, many=True)
 
-        return [d for d in serializer.data if
-                d.get('id') == d.get('workspace_id')] if name is None else serializer.data  # 这是可序列化的字典
+        tree_data = [d for d in serializer.data if
+                     d.get('id') == d.get('workspace_id')] if name is None else serializer.data  # 这是可序列化的字典
+        self.fill_folder_count(tree_data, source)
+        return tree_data

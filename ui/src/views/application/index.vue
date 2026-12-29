@@ -2,7 +2,9 @@
   <LayoutContainer
     showCollapse
     resizable
-    :defaultLeftWidth="290"
+    :minLeftWidth="200"
+    :defaultLeftWidth="340"
+    :maxLeftWidth="500"
     class="application-manage"
   >
     <template #left>
@@ -15,6 +17,7 @@
         @handleNodeClick="folderClickHandle"
         @refreshTree="refreshFolder"
         :draggable="true"
+        :showCount="true"
       />
     </template>
     <ContentContainer>
@@ -217,10 +220,19 @@
                           class="ellipsis"
                           style="max-width: 90px"
                         >
-                          {{ i18n_name(item.nick_name) }}
+                          {{ creatorDisplayName(item) }}
                         </span>
                         <span class="ml-4 mr-4"> {{ $t('common.createdIn') }}</span>
                         <span> {{ dateFormat(item.create_time) }}</span>
+                        <el-divider direction="vertical" />
+                        <AppIcon iconName="app-folder" class="mr-4"></AppIcon>
+                        <span
+                          class="ellipsis"
+                          style="max-width: 110px"
+                          :title="i18n_name(itemFolderName(item.folder_id))"
+                        >
+                          {{ i18n_name(itemFolderName(item.folder_id)) }}
+                        </span>
                       </el-text>
                     </template>
                     <template #tag>
@@ -404,9 +416,12 @@
       </div>
     </ContentContainer>
     <ResourceMappingDrawer ref="resourceMappingDrawerRef" />
-    <CreateApplicationDialog ref="CreateApplicationDialogRef" />
-    <CopyApplicationDialog ref="CopyApplicationDialogRef" />
-    <BatchClearStrategyDialog ref="BatchClearStrategyDialogRef" @refresh="refreshApplicationList()" />
+    <CreateApplicationDialog ref="CreateApplicationDialogRef" @refresh="refreshFolderTree" />
+    <CopyApplicationDialog ref="CopyApplicationDialogRef" @refresh="refreshFolderTree" />
+    <BatchClearStrategyDialog
+      ref="BatchClearStrategyDialogRef"
+      @refresh="refreshApplicationList()"
+    />
     <CreateFolderDialog ref="CreateFolderDialogRef" @refresh="refreshFolder" />
     <MoveToDialog
       ref="MoveToDialogRef"
@@ -418,7 +433,11 @@
       :type="SourceTypeEnum.APPLICATION"
       ref="ResourceAuthorizationDrawerRef"
     />
-    <TemplateStoreDialog ref="templateStoreDialogRef" :api-type="apiType" @refresh="getList" />
+    <TemplateStoreDialog
+      ref="templateStoreDialogRef"
+      :api-type="apiType"
+      @refresh="refreshListAndFolderTree"
+    />
     <ResourceTriggerDrawer
       ref="resourceTriggerDrawerRef"
       :source="SourceTypeEnum.APPLICATION"
@@ -442,6 +461,7 @@ import ApplicationApi from '@/api/application/application'
 import WorkspaceApi from '@/api/workspace/workspace'
 import { MsgSuccess, MsgConfirm, MsgError } from '@/utils/message'
 import { i18n_name, resetUrl } from '@/utils/common'
+import { buildFolderNameMap, getFolderName } from '@/utils/folder'
 import { isWorkFlow } from '@/utils/application'
 import { dateFormat } from '@/utils/time'
 import { SourceTypeEnum } from '@/enums/common'
@@ -484,6 +504,19 @@ const paginationConfig = reactive({
 })
 
 const folderList = ref<any[]>([])
+// 卡片展示资源所属目录
+const folderNameMap = computed(() => buildFolderNameMap(folderList.value))
+function itemFolderName(folderId: string) {
+  return getFolderName(folderId, folderNameMap.value, folderList.value?.[0]?.name)
+}
+
+// 创建者为当前登录用户时显示为“您”
+function creatorDisplayName(item: any) {
+  if (item.user_id && String(item.user_id) === String(user.userInfo?.id)) {
+    return t('common.you')
+  }
+  return i18n_name(item.nick_name)
+}
 const applicationList = ref<any[]>([])
 const CopyApplicationDialogRef = ref()
 const BatchClearStrategyDialogRef = ref<InstanceType<typeof BatchClearStrategyDialog>>()
@@ -548,6 +581,7 @@ function deleteMulApplication() {
         paginationConfig.current_page = 1
         applicationList.value = []
         getList()
+        refreshFolderTree()
         MsgSuccess(t('views.document.delete.successMessage'))
       })
     })
@@ -594,6 +628,7 @@ function openMoveToDialog(data?: any) {
 }
 
 function refreshApplicationList(row?: any) {
+  refreshFolderTree()
   if (row) {
     // 不是根目录才会移除
     if (folder.currentFolder?.parent_id) {
@@ -859,6 +894,7 @@ function deleteApplication(row: any) {
       ApplicationApi.delApplication(row.id, loading).then(() => {
         const index = applicationList.value.findIndex((v) => v.id === row.id)
         applicationList.value.splice(index, 1)
+        refreshFolderTree()
         MsgSuccess(t('common.deleteSuccess'))
       })
     })
@@ -889,6 +925,7 @@ const importApplication = (file: any) => {
     })
     .then(() => {
       getList()
+      refreshFolderTree()
     })
     .catch((e) => {
       if (e.code === 400) {
@@ -900,6 +937,18 @@ const importApplication = (file: any) => {
         })
       }
     })
+}
+
+// 仅刷新左侧目录树（同步文件夹数量），不重置右侧列表
+function refreshFolderTree() {
+  folder.asyncGetFolder(SourceTypeEnum.APPLICATION, {}, apiType.value).then((res: any) => {
+    folderList.value = res.data
+  })
+}
+
+function refreshListAndFolderTree() {
+  getList()
+  refreshFolderTree()
 }
 
 // 文件夹相关

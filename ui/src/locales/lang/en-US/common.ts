@@ -40,6 +40,7 @@ export default {
   name: 'Name',
   creator: 'Creator',
   createdIn: 'created in',
+  you: 'You',
   author: 'Author',
   debug: 'Debug',
   required: 'Required',

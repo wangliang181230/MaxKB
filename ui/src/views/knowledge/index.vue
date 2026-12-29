@@ -1,5 +1,12 @@
 <template>
-  <LayoutContainer showCollapse resizable class="knowledge-manage">
+  <LayoutContainer
+    showCollapse
+    resizable
+    :minLeftWidth="200"
+    :defaultLeftWidth="340"
+    :maxLeftWidth="500"
+    class="knowledge-manage"
+  >
     <template #left>
       <h4 class="p-12-16 pb-0 mt-12">{{ $t('views.knowledge.title') }}</h4>
 
@@ -12,9 +19,10 @@
         :showShared="permissionPrecise['is_share']()"
         @refreshTree="refreshFolder"
         :draggable="true"
+        :showCount="true"
       />
     </template>
-    <KnowledgeListContainer @refreshFolder="refreshFolder">
+    <KnowledgeListContainer :folderList="folderList" @refreshFolder="refreshFolder">
       <template #header>
         <h2 v-if="folder.currentFolder?.id === 'share'">
           {{ $t('views.shared.shared_knowledge') }}
