@@ -1,5 +1,5 @@
 <template>
-  <div class="app-table" :class="quickCreate ? 'table-quick-append' : ''">
+  <div class="app-table" :class="quickCreate ? 'table-quick-append' : ''" ref="rootRef">
     <el-table
       :max-height="tableHeight"
       v-bind="$attrs"
@@ -55,7 +55,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { ref, nextTick, watch, computed, onMounted, useAttrs } from 'vue'
+import { ref, nextTick, watch, computed, onMounted, onBeforeUnmount, useAttrs } from 'vue'
 import { MsgError } from '@/utils/message'
 import { t } from '@/locales'
 
@@ -102,6 +102,7 @@ const pageSizes = [10, 20, 50, 100]
 
 const quickInputRef = ref()
 const appTableRef = ref()
+const rootRef = ref<HTMLElement>()
 
 const loading = ref(false)
 const showInput = ref(false)
@@ -237,16 +238,64 @@ defineExpose({
   getSelectionRows,
 })
 
+/**
+ * 动态计算表格最大高度：从表格实际顶部位置量到视口底部，
+ * 再扣除分页等表格下方自身占用的空间，避免页面底部出现大片空白。
+ * maxTableHeight 仅作为最小高度的兜底（innerHeight - maxTableHeight）。
+ * 弹窗 / 抽屉内的表格所在容器本身可滚动，沿用旧的固定偏移算法。
+ */
+function calcTableHeight() {
+  const root = rootRef.value
+  const innerHeight = window.innerHeight
+  const minHeight = Math.max(innerHeight - props.maxTableHeight, 200)
+  if (!root) {
+    tableHeight.value = minHeight
+    return
+  }
+  if (root.closest('.el-dialog') || root.closest('.el-drawer')) {
+    tableHeight.value = minHeight
+    return
+  }
+  const top = root.getBoundingClientRect().top
+  let spaceBelow = 35
+  const pagination = root.querySelector('.app-table__pagination')
+  if (pagination) {
+    const style = window.getComputedStyle(pagination)
+    // 分页在表格下方，需扣除其自身高度 + 上边距 + 底部留白
+    spaceBelow =
+      pagination.getBoundingClientRect().height + parseFloat(style.marginTop || '0') + 35
+  }
+  const available = innerHeight - top - spaceBelow
+  tableHeight.value = Math.max(available, minHeight)
+  lastPaginationVisible = !!pagination
+}
+
+let paginationObserver: MutationObserver | null = null
+let lastPaginationVisible = false
+
 onMounted(() => {
-  tableHeight.value = window.innerHeight - props.maxTableHeight
-  window.onresize = () => {
-    return (() => {
-      tableHeight.value = window.innerHeight - props.maxTableHeight
-    })()
+  calcTableHeight()
+  window.addEventListener('resize', calcTableHeight)
+
+  // 分页区域随数据加载后才渲染，出现 / 消失时重新计算表格高度
+  if (rootRef.value && typeof MutationObserver !== 'undefined') {
+    paginationObserver = new MutationObserver(() => {
+      const visible = !!rootRef.value?.querySelector('.app-table__pagination')
+      if (visible !== lastPaginationVisible) {
+        calcTableHeight()
+      }
+    })
+    paginationObserver.observe(rootRef.value, { childList: true, subtree: true })
   }
 
   // 首次渲染后恢复缓存的列宽
   nextTick(restoreColumnWidths)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', calcTableHeight)
+  paginationObserver?.disconnect()
+  paginationObserver = null
 })
 
 // 数据变化（翻页 / 筛选 / 轮询刷新）会重建列，重新应用缓存列宽
