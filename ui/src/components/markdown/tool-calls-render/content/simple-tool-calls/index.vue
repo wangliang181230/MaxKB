@@ -25,7 +25,7 @@
       :close-on-press-escape="false"
       width="800px"
     >
-      <el-scrollbar height="60vh" v-loading="detailLoading">
+      <el-scrollbar max-height="calc(100vh - 140px)" v-loading="detailLoading">
         <template
           v-for="(item, index) in arraySort(
             Object.values(detailData?.meta?.details ?? {}),
