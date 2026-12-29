@@ -40,7 +40,7 @@ export default {
   name: '名稱',
   creator: '建立者',
   createdIn: '創建於',
-  you: '您',
+  you: '你',
   author: '作者',
   debug: '調試',
   required: '必填',

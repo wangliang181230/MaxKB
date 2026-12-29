@@ -30,6 +30,7 @@ from django.core import validators
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import models, transaction
 from django.db.models import QuerySet
+from django.db.models.expressions import RawSQL
 from django.db.models.functions import Reverse, Substr
 from django.db.models.query_utils import Q
 from django.http import HttpResponse
@@ -234,7 +235,10 @@ class KnowledgeSerializer(serializers.Serializer):
                 query_set = query_set.filter(**{"temp.scope": self.data.get("scope")})
             if "create_user" in self.data and self.data.get("create_user") is not None:
                 query_set = query_set.filter(**{"temp.user_id": self.data.get("create_user")})
-            query_set = query_set.order_by("-temp.create_time", "temp.id")
+            # 根目录加载工作空间全部数据, 将直接挂在根目录下的资源排在前面, 避免被子目录数据淹没
+            query_set = query_set.order_by(
+                RawSQL("CASE WHEN folder_id = workspace_id THEN 0 ELSE 1 END", []), "-temp.create_time", "temp.id"
+            )
             query_set_dict["default_sql"] = query_set
 
             query_set_dict["knowledge_custom_sql"] = QuerySet(

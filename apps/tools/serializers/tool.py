@@ -32,6 +32,7 @@ from django.core import validators
 from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Case, CharField, OuterRef, Q, QuerySet, Subquery, Value, When
+from django.db.models.expressions import RawSQL
 from django.http import HttpResponse
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
@@ -359,7 +360,10 @@ class ToolSerializer(serializers.Serializer):
                 tool_query_set = tool_query_set.filter(user_id=create_user)
                 folder_query_set = folder_query_set.filter(user_id=create_user)
 
-            default_query_set = default_query_set.order_by("-create_time")
+            # 根目录加载工作空间全部数据, 将直接挂在根目录下的资源排在前面, 避免被子目录数据淹没
+            default_query_set = default_query_set.order_by(
+                RawSQL("CASE WHEN folder_id = workspace_id THEN 0 ELSE 1 END", []), "-create_time"
+            )
 
             if scope is not None:
                 tool_query_set = tool_query_set.filter(scope=scope)
@@ -1779,7 +1783,10 @@ class ToolTreeSerializer(serializers.Serializer):
                 tool_query_set = tool_query_set.filter(user_id=create_user)
                 folder_query_set = folder_query_set.filter(user_id=create_user)
 
-            default_query_set = default_query_set.order_by("-create_time")
+            # 根目录加载工作空间全部数据, 将直接挂在根目录下的资源排在前面, 避免被子目录数据淹没
+            default_query_set = default_query_set.order_by(
+                RawSQL("CASE WHEN folder_id = workspace_id THEN 0 ELSE 1 END", []), "-create_time"
+            )
 
             if scope is not None:
                 tool_query_set = tool_query_set.filter(scope=scope)

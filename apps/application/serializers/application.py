@@ -45,6 +45,7 @@ from common.utils.url_validator import ALLOWED_CALLBACK_HOSTS, ALLOWED_DOWNLOAD_
 from django.core import validators
 from django.db import models, transaction
 from django.db.models import Q, QuerySet
+from django.db.models.expressions import RawSQL
 from django.http import HttpResponse
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
@@ -721,7 +722,10 @@ class Query(serializers.Serializer):
         if create_user is not None:
             application_query_set = application_query_set.filter(user_id=create_user)
         application_custom_sql_query_set = application_query_set
-        application_query_set = application_query_set.order_by("-create_time")
+        # 根目录加载工作空间全部数据, 将直接挂在根目录下的资源排在前面, 避免被子目录数据淹没
+        application_query_set = application_query_set.order_by(
+            RawSQL("CASE WHEN folder_id = workspace_id THEN 0 ELSE 1 END", []), "-create_time"
+        )
 
         resource_and_folder_query_set = QuerySet(WorkspaceUserResourcePermission).filter(
             auth_target_type="APPLICATION", workspace_id=workspace_id, user_id=user_id

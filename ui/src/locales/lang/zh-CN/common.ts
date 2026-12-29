@@ -42,7 +42,7 @@ export default {
   name: '名称',
   creator: '创建者',
   createdIn: '创建于',
-  you: '您',
+  you: '你',
   author: '作者',
   debug: '调试',
   required: '必填',
