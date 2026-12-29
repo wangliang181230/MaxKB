@@ -285,7 +285,7 @@
                 {{ $t('views.application.form.roleSettings.label') }}
               </h5>
               <div class="p-8-12 border-t-dashed lighter">
-                <el-scrollbar max-height="205px">
+                <el-scrollbar max-height="600px">
                   <pre>{{ data.system || '-' }}</pre>
                 </el-scrollbar>
               </div>
@@ -485,7 +485,7 @@
                 {{ $t('views.application.form.roleSettings.label') }}
               </h5>
               <div class="p-8-12 border-t-dashed lighter">
-                <el-scrollbar max-height="205px">
+                <el-scrollbar max-height="600px">
                   <pre>{{ data.system || '-' }}</pre>
                 </el-scrollbar>
               </div>
@@ -927,7 +927,7 @@
                 {{ $t('views.application.form.roleSettings.label') }}
               </h5>
               <div class="p-8-12 border-t-dashed lighter">
-                <el-scrollbar max-height="205px">
+                <el-scrollbar max-height="600px">
                   <pre>{{ data.system || '-' }}</pre>
                 </el-scrollbar>
               </div>
@@ -1051,7 +1051,7 @@
                 {{ $t('views.application.form.roleSettings.label') }}
               </h5>
               <div class="p-8-12 border-t-dashed lighter">
-                <el-scrollbar max-height="205px">
+                <el-scrollbar max-height="600px">
                   <pre>{{ data.system || '-' }}</pre>
                 </el-scrollbar>
               </div>

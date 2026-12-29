@@ -124,7 +124,7 @@
       </template>
 
       <el-scrollbar>
-        <div class="mb-8 p-8" style="max-height: calc(100vh - 260px)">
+        <div class="mb-8 p-8" style="max-height: calc(100vh - 120px)">
           <component
             :is="currentComponent"
             :detail="currentChatDetail"
