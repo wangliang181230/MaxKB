@@ -294,14 +294,17 @@
               <h5 class="p-8-12">{{ $t('aiChat.history') }}</h5>
               <div class="p-8-12 border-t-dashed lighter">
                 <template v-if="data.history_message?.length > 0">
-                  <p
-                    class="mt-4 mb-4"
+                  <template
                     v-for="(history, historyIndex) in data.history_message"
                     :key="historyIndex"
                   >
-                    <span class="color-secondary mr-4">{{ history.role }}:</span
-                    ><span>{{ history.content }}</span>
-                  </p>
+                    <div class="history-message-row mt-4 mb-4" v-if="historyVisible(history)">
+                      <span class="history-message-role">{{ history.role }}:</span>
+                      <div class="history-message-content">{{
+                        historyDisplayText(history)
+                      }}</div>
+                    </div>
+                  </template>
                 </template>
                 <template v-else> -</template>
               </div>
@@ -494,14 +497,17 @@
               <h5 class="p-8-12">{{ $t('aiChat.history') }}</h5>
               <div class="p-8-12 border-t-dashed lighter">
                 <template v-if="data.history_message?.length > 0">
-                  <p
-                    class="mt-4 mb-4"
+                  <template
                     v-for="(history, historyIndex) in data.history_message"
                     :key="historyIndex"
                   >
-                    <span class="color-secondary mr-4">{{ history.role }}:</span
-                    ><span>{{ history.content }}</span>
-                  </p>
+                    <div class="history-message-row mt-4 mb-4" v-if="historyVisible(history)">
+                      <span class="history-message-role">{{ history.role }}:</span>
+                      <div class="history-message-content">{{
+                        historyDisplayText(history)
+                      }}</div>
+                    </div>
+                  </template>
                 </template>
                 <template v-else> -</template>
               </div>
@@ -936,13 +942,13 @@
               <h5 class="p-8-12">{{ $t('aiChat.history') }}</h5>
               <div class="p-8-12 border-t-dashed lighter">
                 <template v-if="data.history_message?.length > 0">
-                  <p
-                    class="mt-4 mb-4"
-                    v-for="(history, historyIndex) in data.history_message"
+                  <div
+                    class="history-message-row mt-4 mb-4"
+                    v-for="(history, historyIndex) in visibleHistory(data.history_message)"
                     :key="historyIndex"
                   >
-                    <span class="color-secondary mr-4">{{ history.role }}:</span>
-
+                    <span class="history-message-role">{{ history.role }}:</span>
+                    <div class="history-message-content">
                     <span v-if="Array.isArray(history.content)">
                       <template v-for="(h, i) in history.content" :key="i">
                         <el-image
@@ -962,8 +968,11 @@
                       </template>
                     </span>
 
-                    <span v-else>{{ history.content }}</span>
-                  </p>
+                    <span v-else>{{
+                      historyDisplayText(history)
+                    }}</span>
+                    </div>
+                  </div>
                 </template>
                 <template v-else> -</template>
               </div>
@@ -1060,13 +1069,13 @@
               <h5 class="p-8-12">{{ $t('aiChat.history') }}</h5>
               <div class="p-8-12 border-t-dashed lighter">
                 <template v-if="data.history_message?.length > 0">
-                  <p
-                    class="mt-4 mb-4"
-                    v-for="(history, historyIndex) in data.history_message"
+                  <div
+                    class="history-message-row mt-4 mb-4"
+                    v-for="(history, historyIndex) in visibleHistory(data.history_message)"
                     :key="historyIndex"
                   >
-                    <span class="color-secondary mr-4">{{ history.role }}:</span>
-
+                    <span class="history-message-role">{{ history.role }}:</span>
+                    <div class="history-message-content">
                     <span v-if="Array.isArray(history.content)">
                       <template v-for="(h, i) in history.content" :key="i">
                         <video
@@ -1080,8 +1089,11 @@
                       </template>
                     </span>
 
-                    <span v-else>{{ history.content }}</span>
-                  </p>
+                    <span v-else>{{
+                      historyDisplayText(history)
+                    }}</span>
+                    </div>
+                  </div>
                 </template>
                 <template v-else> -</template>
               </div>
@@ -1880,6 +1892,52 @@ const structuredAnswer = (detail: any) => {
   )
 }
 
+// 历史记录工具调用参数格式化：把展开后的 assistant.tool_calls 渲染为可读文本
+const formatHistoryToolCalls = (toolCalls: any): string => {
+  if (!Array.isArray(toolCalls) || toolCalls.length === 0) {
+    return ''
+  }
+  return toolCalls
+    .map((tc: any) => {
+      const name = tc?.name ?? ''
+      let args = tc?.arguments
+      if (typeof args === 'string') {
+        try {
+          args = JSON.parse(args)
+        } catch {
+          // 解析失败则保持原样
+        }
+      }
+      const argsText = args === undefined || args === null ? '{}' : JSON.stringify(args)
+      return `${name}(${argsText})`
+    })
+    .join('\n')
+}
+
+// 历史条目正文：content 与工具调用参数同时展示（正文在前，参数在后，pre-wrap 下换行分隔）
+const historyDisplayText = (history: any): string => {
+  const content = typeof history?.content === 'string' ? history.content : ''
+  return [content, formatHistoryToolCalls(history?.tool_calls)].filter(Boolean).join('\n')
+}
+
+// 历史记录是否应显示：content 非空，或带有工具调用参数时显示；空白的 ai 行不显示
+const historyVisible = (history: any): boolean => {
+  if (!history) {
+    return false
+  }
+  const content = history.content
+  const hasContent = Array.isArray(content) ? content.length > 0 : !!content
+  return hasContent || (Array.isArray(history.tool_calls) && history.tool_calls.length > 0)
+}
+
+// 过滤出应显示的历史记录（图片/视频节点历史 content 可能是数组，直接整体过滤）
+const visibleHistory = (list: any): any[] => {
+  if (!Array.isArray(list)) {
+    return []
+  }
+  return list.filter((history: any) => historyVisible(history))
+}
+
 // 格式化值显示
 const formatValue = (value: any, value_type: any): string => {
   if (value === null || value === undefined) {
@@ -1925,6 +1983,25 @@ const getCompareLabel = (compare: string): string => {
 .execution-detail-card {
   :deep(.md-editor-previewOnly) {
     background: none !important;
+  }
+}
+
+// 历史记录两列布局：左侧角色标题，右侧消息内容
+.history-message-row {
+  display: flex;
+  align-items: flex-start;
+
+  .history-message-role {
+    flex: 0 0 60px;
+    text-align: right;
+    padding-right: 10px;
+  }
+
+  .history-message-content {
+    flex: 1;
+    min-width: 0;
+    white-space: pre-wrap;
+    word-break: break-all;
   }
 }
 

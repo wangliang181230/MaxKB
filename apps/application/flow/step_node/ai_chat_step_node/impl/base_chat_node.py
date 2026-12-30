@@ -209,6 +209,23 @@ def get_message(chat_record, dialogue_type, runtime_node_id):
     )
 
 
+def build_history_message_item(message):
+    """构造执行详情历史记录展示项。
+
+    除 content/role 外，附带工具调用信息：历史里发起 function_calling 的那一轮 ai 消息 content
+    通常为空，工具名与参数存放在 tool_calls 里，前端据此把参数展示出来，避免出现空白的 ai 记录。
+    """
+    item = {"content": message.content, "role": message.type}
+    tool_calls = getattr(message, "tool_calls", None)
+    if tool_calls:
+        item["tool_calls"] = [
+            {"name": tc.get("name"), "arguments": tc.get("args")}
+            for tc in tool_calls
+            if isinstance(tc, dict)
+        ]
+    return item
+
+
 class BaseChatNode(IChatNode):
     def save_context(self, details, workflow_manage):
         self.context["answer"] = details.get("answer")
@@ -298,7 +315,7 @@ class BaseChatNode(IChatNode):
             supports_tool_call,
         )
         self.context["history_message"] = [
-            {"content": message.content, "role": message.type}
+            build_history_message_item(message)
             for message in (history_message if history_message is not None else [])
         ]
         question = self.generate_prompt_question(prompt, chat_model)
@@ -388,7 +405,7 @@ class BaseChatNode(IChatNode):
                     "result": r,
                     "message_list": message_list,
                     "history_message": [
-                        {"content": message.content, "role": message.type}
+                        build_history_message_item(message)
                         for message in (history_message if history_message is not None else [])
                     ],
                     "question": question.content,
@@ -559,7 +576,7 @@ class BaseChatNode(IChatNode):
                     "result": r,
                     "message_list": message_list,
                     "history_message": [
-                        {"content": message.content, "role": message.type}
+                        build_history_message_item(message)
                         for message in (history_message if history_message is not None else [])
                     ],
                     "question": question.content,

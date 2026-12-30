@@ -92,6 +92,7 @@
       class="scrollbar-dialog"
       :title="dialogTitle"
       v-model="dialogVisible"
+      :width="dialogWidth"
       destroy-on-close
       append-to-body
       align-center
@@ -181,6 +182,9 @@ const dialogTitle = ref('')
 const currentComponent = shallowRef<any>(null)
 const currentChatDetail = ref<any>(null)
 const dialogType = ref('')
+
+// 执行详情内容更宽，单独加大弹框宽度；其余（知识库引用/文档预览）保持默认 50%
+const dialogWidth = computed(() => (currentComponent.value === ExecutionDetailContent ? '60%' : '50%'))
 
 function infoMessage(data: any) {
   if (data?.meta?.allow_download === false) {

@@ -342,7 +342,7 @@ def to_stream_response_simple(stream_event):
 
 def generate_tool_message_complete(
     icon, name, input_content, output_content, run_time, tool_id=None, tool_record_id=None, args_tokens=None,
-    tool_call_id=None,
+    tool_call_id=None, tool_calls_round=None,
 ):
     """生成包含输入和输出的工具消息模版"""
     # 确保输入内容是字符串，如果不是则尝试转换为 JSON 字符串
@@ -366,6 +366,10 @@ def generate_tool_message_complete(
         # 大模型分配的工具调用 id：下次对话把历史卡片还原成 assistant.tool_calls + tool 消息时需要它把
         # 两者对应起来（历史遗留数据没有此字段时，还原阶段再随机生成）
         content["tool_call_id"] = tool_call_id
+    if tool_calls_round is not None:
+        # 生成轮次号：同一次模型回复产生的卡片同号。还原历史时据此切轮，把不同轮次的顺序
+        # 调用拆成多条 assistant(tool_calls)+tool，避免被当成同轮并行调用合并进同一条 ai
+        content["tool_calls_round"] = tool_calls_round
     if args_tokens and (args_tokens.get("in") or args_tokens.get("out")):
         # 本批工具调用参数消耗的输入/输出 token，仅写入每批第一个工具，展示在标题右边
         content["args_tokens"] = args_tokens
@@ -384,10 +388,11 @@ def _random_tool_call_id():
 
 
 def _parse_tool_calls_render_card(raw):
-    """把单个卡片 JSON 解析为 (tool_call_id, name, arguments, output)。
+    """把单个卡片 JSON 解析为 (tool_call_id, name, arguments, output, tool_calls_round)。
 
     只要数据不是预期格式（非法 JSON、非 dict、无合法工具名、arguments 不是合法 JSON
     等）就返回 None，由调用方降级为普通文本放回 content，避免拼出非法 tool_calls 导致提交报错。
+    tool_calls_round 为生成轮次号，老数据没有该字段时返回 None。
     """
     try:
         card = json.loads(raw)
@@ -417,7 +422,10 @@ def _parse_tool_calls_render_card(raw):
     tool_call_id = card.get("tool_call_id")
     if not isinstance(tool_call_id, str) or not tool_call_id:
         tool_call_id = _random_tool_call_id()
-    return tool_call_id, name, arguments, output
+    round_val = card.get("tool_calls_round")
+    if not isinstance(round_val, int) or isinstance(round_val, bool):
+        round_val = None
+    return tool_call_id, name, arguments, output, round_val
 
 
 def expand_tool_calls_history(answer_text):
@@ -429,7 +437,8 @@ def expand_tool_calls_history(answer_text):
         assistant(content="我来查询商品...", tool_calls=[call1]) / tool(result1) /
         assistant(content="我再查询店铺...", tool_calls=[call2]) / tool(result2) /
         assistant(content="为你找到...")
-    连续多张卡片之间若无正文，则合并到同一条 assistant 的 tool_calls 里。
+    连续多张卡片之间若无正文：同轮（tool_calls_round 相同或老数据无轮次号）则合并到同一条
+    assistant 的 tool_calls 里，不同轮则拆成独立的 assistant(tool_calls)+tool 对。
     单个卡片数据不是预期格式时不做转换，保留 <tool_calls_render> 原文当普通文本放进 content。
 
     :param answer_text: 历史答案原文（含卡片）
@@ -458,9 +467,10 @@ def expand_tool_calls_history(answer_text):
     text_buf = ""
     tool_calls_buf = []
     tool_results_buf = []
+    tool_round_buf = None
 
     def flush_turn():
-        nonlocal text_buf, tool_calls_buf, tool_results_buf
+        nonlocal text_buf, tool_calls_buf, tool_results_buf, tool_round_buf
         if not tool_calls_buf:
             return
         messages.append(
@@ -483,10 +493,20 @@ def expand_tool_calls_history(answer_text):
         text_buf = ""
         tool_calls_buf = []
         tool_results_buf = []
+        tool_round_buf = None
 
     for kind, value in tokens:
         if kind == "card":
-            call_id, name, arguments, output = value
+            call_id, name, arguments, output, card_round = value
+            # 不同轮次的卡片必须切轮：每次模型回复的调用单独成条 assistant，工具结果逐轮对应；
+            # 任一侧无轮次号（老数据）时维持原有的连续卡片合并行为
+            if (
+                tool_calls_buf
+                and card_round is not None
+                and tool_round_buf is not None
+                and card_round != tool_round_buf
+            ):
+                flush_turn()
             try:
                 args_dict = json.loads(arguments)
                 if not isinstance(args_dict, dict):
@@ -497,6 +517,8 @@ def expand_tool_calls_history(answer_text):
                 {"id": call_id, "function": {"name": name, "arguments": arguments, "args": args_dict}}
             )
             tool_results_buf.append((call_id, output))
+            if tool_round_buf is None:
+                tool_round_buf = card_round
         else:
             # 卡片之间出现的正文：若当前已有待发的工具调用，先结束上一轮，再以此正文开启下一轮
             if tool_calls_buf:
@@ -1363,6 +1385,8 @@ async def _yield_mcp_response(
         current_round_usage = {"in": 0, "out": 0}
         # 本轮已完成工具调用解析，待首个 ToolMessage 到达时从累加值取输入/输出消耗
         pending_batch_marker = False
+        # 工具调用生成轮次号：每批（同一次模型回复）递增，写入卡片供历史还原时切轮
+        tool_calls_round = 0
 
         def _merge_arguments(entry, part_args):
             # A header-only tool delta may omit arguments or send null. It adds
@@ -1523,7 +1547,13 @@ async def _yield_mcp_response(
                                     else parsed_args
                                 )
                                 normalized_id = _extract_tool_id(entry["id"])
-                                info = {"name": entry["name"], "input": json.dumps(filtered_args, ensure_ascii=False), 'start_time': time.time()}
+                                info = {
+                                    "name": entry["name"],
+                                    "input": json.dumps(filtered_args, ensure_ascii=False),
+                                    "start_time": time.time(),
+                                    # 乐观记为下一轮：本批确有调用时循环后计数器才递增，同批卡片同号
+                                    "round": tool_calls_round + 1,
+                                }
                                 tool_calls_info[entry["id"]] = info
                                 if normalized_id and normalized_id != entry["id"]:
                                     tool_calls_info[normalized_id] = info
@@ -1543,6 +1573,7 @@ async def _yield_mcp_response(
                                     # Use raw arguments
                                     "input": entry["arguments"],
                                     "start_time": time.time(),
+                                    "round": tool_calls_round + 1,
                                 }
                                 tool_calls_info[entry["id"]] = info
                                 if normalized_id and normalized_id != entry["id"]:
@@ -1553,6 +1584,7 @@ async def _yield_mcp_response(
                     # 本轮确实完成了新的工具调用，标记待结算；真实 usage 可能在 finish 块
                     # 之后的末尾块才到达，故延迟到本批第一个 ToolMessage 出现时再提取
                     if batch_entries:
+                        tool_calls_round += 1
                         pending_batch_marker = True
 
                 # ----------------------------------------------------------------
@@ -1629,6 +1661,7 @@ async def _yield_mcp_response(
                         tool_record_id,
                         batch_args_tokens,
                         tool_call_id=tool_id,
+                        tool_calls_round=tool_info.get("round"),
                     )
                     # LangGraph streams the same ToolMessage used by subsequent model calls.
                     display_message = chunk[0].model_copy(deep=True, update={"content": content})
