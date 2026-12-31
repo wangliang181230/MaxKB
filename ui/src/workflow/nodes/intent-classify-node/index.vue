@@ -290,7 +290,7 @@
             <div>
               <el-switch
                 size="small"
-                v-model="form_data.output_reason"
+                v-model="output_reason"
               />
             </div>
           </div>
@@ -386,6 +386,30 @@ function deleteClassifyBranch(id: string) {
 
   set(props.nodeModel.properties.node_data, 'branch', newList) // 更新数据
   refreshBranchAnchor(newList, false) // 刷新锚点
+}
+
+const output_reason = computed({
+  get: () => {
+    return form_data.value?.output_reason
+  },
+  set: (val: boolean) => {
+    set(props.nodeModel.properties.node_data, 'output_reason', val)
+    refreshOutputFields()
+  },
+})
+
+// 不输出理由时，输出参数里不展示 reason 字段（节点卡片与下游引用选择器均取自 config.fields）
+function refreshOutputFields() {
+  const fields = cloneDeep(props.nodeModel.properties.config?.fields || [])
+  const hasReason = fields.some((field: any) => field.value === 'reason')
+  if (output_reason.value && !hasReason) {
+    fields.push({ label: t('common.reason'), value: 'reason' })
+  }
+  const nextFields = output_reason.value
+    ? fields
+    : fields.filter((field: any) => field.value !== 'reason')
+  set(props.nodeModel.properties.config, 'fields', nextFields)
+  props.nodeModel.clear_next_node_field(false)
 }
 
 function refreshBranchAnchor(list: Array<any>, is_add: boolean) {
@@ -595,6 +619,7 @@ function onEnd(event?: any) {
 
 onMounted(() => {
   getSelectModel()
+  refreshOutputFields()
   if (typeof props.nodeModel.properties.node_data?.is_result === 'undefined') {
     if (isLastNode(props.nodeModel)) {
       set(props.nodeModel.properties.node_data, 'is_result', true)
