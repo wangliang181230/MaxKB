@@ -51,7 +51,7 @@ def write_context(step_variable: Dict, global_variable: Dict, node, workflow):
 def get_field_value(debug_field_list, name, is_required):
     result = [field for field in debug_field_list if field.get('name') == name]
     if len(result) > 0:
-        return result[-1]['value']
+        return result[-1].get('value')
     if is_required:
         raise AppApiException(500, _('Field: {name} No value set').format(name=name))
     return None

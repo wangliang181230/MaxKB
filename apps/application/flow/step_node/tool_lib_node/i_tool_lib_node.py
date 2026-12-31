@@ -21,7 +21,9 @@ from tools.models.tool import Tool
 
 class InputField(serializers.Serializer):
     name = serializers.CharField(required=True, label=_('Variable Name'))
-    value = ObjectField(required=True, label=_("Variable Value"), model_type_list=[str, list])
+    # 可选参数允许不设置值，是否必填由工具定义的 is_required 在 convert_value 中校验
+    value = ObjectField(required=False, allow_null=True, label=_("Variable Value"),
+                        model_type_list=[str, list, dict, int, float, bool])
 
 
 class FunctionLibNodeParamsSerializer(serializers.Serializer):
