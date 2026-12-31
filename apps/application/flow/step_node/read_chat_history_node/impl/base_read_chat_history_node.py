@@ -11,6 +11,7 @@ from django.db.models import QuerySet
 from application.flow.i_step_node import NodeResult
 from application.flow.step_node.read_chat_history_node.i_read_chat_history_node import IReadChatHistoryNode
 from application.models import Application, Chat, ChatRecord
+from common.utils.common import is_valid_uuid
 from common.utils.logger import maxkb_logger
 
 # 最多读取的对话记录条数，防止长对话导致内存溢出
@@ -23,6 +24,8 @@ class BaseReadChatHistoryNode(IReadChatHistoryNode):
     def save_context(self, details, workflow_manage):
         """保存上下文"""
         self.context["chat_id"] = details.get("chat_id")
+        self.context["sub_diag_id"] = details.get("sub_diag_id")
+        self.context["sub_scene"] = details.get("sub_scene")
         self.context["application"] = details.get("application")
         self.context["chat"] = details.get("chat")
         self.context["history_list"] = details.get("history_list", [])
@@ -60,6 +63,25 @@ class BaseReadChatHistoryNode(IReadChatHistoryNode):
             # 查询对话信息
             chat = QuerySet(Chat).filter(id=chat_id, is_deleted=False).first()
             if chat is None:
+                # chat_id 找不到对应对话时，将其作为 sub_diag_id 再检索一次数据
+                sub_diag_id = chat_id
+                if sub_diag_id:
+                    if not is_valid_uuid(str(sub_diag_id)):
+                        maxkb_logger.warning(
+                            f"读取历史对话：sub_diag_id={sub_diag_id} 不是合法的 UUID，跳过回退检索"
+                        )
+                        return NodeResult({
+                            "err_message": f"子对话ID {sub_diag_id} 格式不合法，需为 UUID",
+                            "chat_id": chat_id,
+                            "application": None,
+                            "chat": None,
+                            "history_list": [],
+                            "total_count": 0,
+                        }, {})
+                    maxkb_logger.info(
+                        f"读取历史对话：chat_id={chat_id} 对应对话不存在，回退使用 sub_diag_id={sub_diag_id} 检索"
+                    )
+                    return self._read_by_sub_diag_id(chat_id, sub_diag_id)
                 maxkb_logger.warning(f"读取历史对话：对话不存在，chat_id={chat_id}")
                 return NodeResult({
                     "err_message": f"对话 {chat_id} 不存在",
@@ -149,6 +171,69 @@ class BaseReadChatHistoryNode(IReadChatHistoryNode):
                 "total_count": total_count,
             }, {})
 
+    def _read_by_sub_diag_id(self, chat_id, sub_diag_id) -> NodeResult:
+        """当 chat_id 找不到对应对话时，根据 sub_diag_id 单独检索子对话的历史记录"""
+        application = None
+        chat = None
+        history_list = []
+        total_count = 0
+
+        chat_records = list(
+            QuerySet(ChatRecord).filter(sub_diag_id=sub_diag_id).only(
+                'chat_id',
+                'sub_scene',
+                'problem_text',
+                'answer_text',
+                'index',
+                'create_time',
+            ).order_by('-index', '-create_time')[:MAX_RECORD_COUNT]
+        )
+        chat_records.reverse()
+        total_count = len(chat_records)
+
+        for record in chat_records:
+            history_list.append({
+                "problem_text": record.problem_text,
+                "answer_text": record.answer_text,
+            })
+
+        # 回填对话/智能体信息（取最新一条记录所属对话）
+        latest_chat_id = next((str(r.chat_id) for r in reversed(chat_records) if r.chat_id), None)
+        # 子场景取最新一条记录上有值的 sub_scene
+        sub_scene = next((r.sub_scene for r in reversed(chat_records) if r.sub_scene), None)
+        if latest_chat_id:
+            latest_chat = QuerySet(Chat).filter(id=latest_chat_id, is_deleted=False).first()
+            if latest_chat:
+                application_id = str(latest_chat.application_id)
+                chat = {
+                    "id": str(latest_chat.id),
+                    "application_id": application_id,
+                    "chat_user_id": latest_chat.chat_user_id,
+                    "chat_user_type": latest_chat.chat_user_type,
+                    "chat_record_count": latest_chat.chat_record_count,
+                    "source": latest_chat.source,
+                    "create_time": latest_chat.create_time.isoformat() if latest_chat.create_time else None,
+                }
+                application_obj = QuerySet(Application).filter(id=application_id).first()
+                application = {
+                    "id": application_id,
+                    "name": application_obj.name if application_obj else "智能体数据不存在",
+                } if application_obj else {"id": application_id, "name": "智能体数据不存在", "deleted": True}
+
+        maxkb_logger.info(
+            f"成功根据 sub_diag_id 读取历史对话：sub_diag_id={sub_diag_id}, "
+            f"sub_scene={sub_scene}, record_count={total_count}"
+        )
+        return NodeResult({
+            "chat_id": chat_id,
+            "sub_diag_id": sub_diag_id,
+            "sub_scene": sub_scene,
+            "application": application,
+            "chat": chat,
+            "history_list": history_list,
+            "total_count": total_count,
+        }, {})
+
     def get_details(self, index: int, **kwargs):
         """获取节点执行详情"""
         return {
@@ -159,6 +244,8 @@ class BaseReadChatHistoryNode(IReadChatHistoryNode):
             "err_message": self.context.get("err_message"),
             "enableException": self.node.properties.get("enableException"),
             "chat_id": self.context.get("chat_id"),
+            "sub_diag_id": self.context.get("sub_diag_id"),
+            "sub_scene": self.context.get("sub_scene"),
             "application": self.context.get("application"),
             "chat": self.context.get("chat"),
             "history_list": self.context.get("history_list", []),

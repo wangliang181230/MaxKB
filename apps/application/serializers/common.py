@@ -412,6 +412,8 @@ class ChatInfo:
                     "source": chat_record.source,
                     "ip_address": chat_record.ip_address or "",
                     "index": chat_record.index,
+                    "sub_diag_id": chat_record.sub_diag_id,
+                    "sub_scene": chat_record.sub_scene,
                 },
                 defaults={
                     "vote_status": chat_record.vote_status,
@@ -427,6 +429,8 @@ class ChatInfo:
                     "index": chat_record.index,
                     "source": chat_record.source,
                     "ip_address": chat_record.ip_address or "",
+                    "sub_diag_id": chat_record.sub_diag_id,
+                    "sub_scene": chat_record.sub_scene,
                 },
             )
             ChatCountSerializer(data={"chat_id": self.chat_id}).update_chat()
@@ -462,6 +466,8 @@ class ChatInfo:
             "run_time": chat_record.run_time,
             "source": chat_record.source,
             "ip_address": chat_record.ip_address,
+            "sub_diag_id": chat_record.sub_diag_id,
+            "sub_scene": chat_record.sub_scene,
             "index": chat_record.index,
         }
 
@@ -483,6 +489,8 @@ class ChatInfo:
             index=chat_record_dict.get("index"),
             source=chat_record_dict.get("source"),
             ip_address=chat_record_dict.get("ip_address"),
+            sub_diag_id=chat_record_dict.get("sub_diag_id"),
+            sub_scene=chat_record_dict.get("sub_scene"),
         )
 
     def set_cache(self):

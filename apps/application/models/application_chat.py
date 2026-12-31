@@ -112,6 +112,9 @@ class ChatRecord(AppModelMixin):
     index = models.IntegerField(verbose_name="对话下标")
     source = models.JSONField(verbose_name="来源", default=dict)
     ip_address = models.CharField(max_length=128, verbose_name="ip地址", default='')
+    sub_diag_id = models.UUIDField(max_length=128, verbose_name="子对话id", null=True, blank=True, default=None,
+                                   db_index=True)
+    sub_scene = models.CharField(max_length=128, verbose_name="子场景", null=True, blank=True, default=None)
 
     def save(self, *args, **kwargs):
         self.problem_text = self.problem_text.replace('\x00', '')

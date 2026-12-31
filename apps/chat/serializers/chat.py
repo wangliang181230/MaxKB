@@ -567,6 +567,12 @@ class ChatSerializers(serializers.Serializer):
         other_list = instance.get('other_list')
         workspace_id = chat_info.application.workspace_id
         chat_record_id = instance.get('chat_record_id')
+        # sub_diag_id 通过 form_data 传递进来，用于区分同一会话下的子对话
+        sub_diag_id = (form_data or {}).get('sub_diag_id')
+        sub_scene = (form_data or {}).get('sub_scene')
+        # sub_diag_id 为 UUID 类型字段，非法值置空，避免入库/查询报错
+        if sub_diag_id and not is_valid_uuid(str(sub_diag_id)):
+            sub_diag_id = None
         debug = self._data.get('debug', False)
         chat_record = None
         history_chat_record = chat_info.chat_record_list
@@ -579,6 +585,8 @@ class ChatSerializers(serializers.Serializer):
                                           {
                                               'history_chat_record': history_chat_record, 'question': message,
                                               'chat_id': chat_info.chat_id, 'chat_record_id': str(uuid.uuid7()) if chat_record_id is None else str(chat_record_id),
+                                              'sub_diag_id': sub_diag_id,
+                                              'sub_scene': sub_scene,
                                               'stream': stream,
                                               're_chat': re_chat,
                                               'chat_user_id': chat_user_id,

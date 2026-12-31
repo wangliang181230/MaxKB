@@ -64,6 +64,8 @@ class WorkFlowPostHandler:
         question = workflow_body.get('question')
         chat_record_id = workflow_body.get('chat_record_id')
         chat_id = workflow_body.get('chat_id')
+        sub_diag_id = workflow_body.get('sub_diag_id')
+        sub_scene = workflow_body.get('sub_scene')
         details = workflow.get_runtime_details()
         message_tokens = sum([row.get('message_tokens') for row in details.values() if
                               'message_tokens' in row and row.get('message_tokens') is not None])
@@ -82,6 +84,10 @@ class WorkFlowPostHandler:
             chat_record.answer_tokens = answer_tokens
             chat_record.answer_text_list = answer_text_list
             chat_record.run_time = time.time() - workflow.context['start_time']
+            if sub_diag_id:
+                chat_record.sub_diag_id = sub_diag_id
+            if sub_scene:
+                chat_record.sub_scene = sub_scene
         else:
             chat_record = ChatRecord(id=chat_record_id,
                                      chat_id=chat_id,
@@ -95,6 +101,8 @@ class WorkFlowPostHandler:
                                          'start_time') is not None else 0,
                                      index=0,
                                      ip_address=self.chat_info.ip_address,
+                                     sub_diag_id=sub_diag_id,
+                                     sub_scene=sub_scene,
                                      source=self.chat_info.source)
 
         self.chat_info.append_chat_record(chat_record)
@@ -259,6 +267,10 @@ class FlowParamsSerializer(serializers.Serializer):
     re_chat = serializers.BooleanField(required=True, label="换个答案")
 
     debug = serializers.BooleanField(required=True, label="是否debug")
+
+    sub_diag_id = serializers.UUIDField(required=False, allow_null=True, label="子对话id")
+
+    sub_scene = serializers.CharField(required=False, allow_null=True, allow_blank=True, label="子场景")
 
 
 class KnowledgeFlowParamsSerializer(serializers.Serializer):
