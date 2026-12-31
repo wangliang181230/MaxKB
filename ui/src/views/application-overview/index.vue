@@ -210,7 +210,9 @@ import { EditionConst } from '@/utils/permission/data'
 import { hasPermission } from '@/utils/permission/index'
 import permissionMap from '@/permission'
 import { loadSharedApi } from '@/utils/dynamics-api/shared-api'
+import useStore from '@/stores'
 
+const { application } = useStore()
 const route = useRoute()
 const {
   params: { id },
@@ -244,9 +246,7 @@ const urlParams = computed(() =>
 )
 const shareUrl = computed(
   () =>
-    `${window.location.origin}${window.MaxKB.chatPrefix}/` +
-    accessToken.value?.access_token +
-    urlParams.value,
+    application.location + accessToken.value?.access_token + urlParams.value,
 )
 
 const dayOptions = [

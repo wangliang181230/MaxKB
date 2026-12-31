@@ -194,7 +194,7 @@ import TemplateStoreDialog from '@/views/application/template-store/TemplateStor
 provide('getResourceDetail', () => detail)
 provide('workflowMode', WorkflowMode.Application)
 provide('loopWorkflowMode', WorkflowMode.ApplicationLoop)
-const { theme } = useStore()
+const { theme, application } = useStore()
 const router = useRouter()
 const route = useRoute()
 const {
@@ -251,9 +251,7 @@ const urlParams = computed(() =>
 )
 const shareUrl = computed(
   () =>
-    `${window.location.origin}${window.MaxKB.chatPrefix}/` +
-    detail.value?.access_token +
-    urlParams.value,
+    application.location + detail.value?.access_token + urlParams.value,
 )
 
 function back() {
